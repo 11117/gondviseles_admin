@@ -25,3 +25,6 @@ table.h td{padding:4px 6px}table.h input[type=time]{width:110px}
 #menu{position:absolute;right:0;top:calc(100% + 6px);background:#fff;color:#1b2b22;border:1px solid #dde5df;border-radius:12px;padding:10px;min-width:210px;box-shadow:0 8px 24px #0003;z-index:10}#menu button{width:100%;margin-top:8px;background:#fff;color:#1b2b22;border-color:#9db3a3}#menu[hidden]{display:none}
 @media(max-width:760px){#who{display:none}#btn-prof{padding:3px}}
 [hidden]{display:none!important}
+.chg{display:inline-block;background:#ffb300;color:#222;border-radius:99px;padding:0 8px;font-size:.75rem;font-weight:700;margin-left:6px;vertical-align:middle}
+.chgbar{background:#fff6e0;border:1px solid #f0d48a;border-left:5px solid #ffb300;padding:8px 12px;border-radius:10px;margin:0 0 12px}
+.item.changed{border-color:#ffb300;background:#fffaf0}.pill.dirty{cursor:pointer;text-decoration:underline}

@@ -67,6 +67,7 @@ function fromPub(P) {
   return {
     contact: { contact: P.contact || { phone: '', email: '', address: '', facebook: '', instagram: '' }, hours: P.hours || [0, 1, 2, 3, 4, 5, 6].map(d => ({ d, s: [] })) },
     impresszum: P.impresszum || { html: '', date: huDate() }, adatkezeles: P.adatkezeles || { html: '', date: huDate() },
+    hirek: (P.hirek || []).map(h => ({ id: uid(), title: h.title || '', date: h.date || '', text: h.text || '', images: (h.refs || h.images || []).map(r => ({ ref: String(r) })), fbUrl: h.fbUrl || '', fbLabel: h.fbLabel || '', fbHide: !!h.fbHide })),
     receptek: (P.receptek || []).map(r => ({ id: uid(), ...r })), blog: (P.blog || []).map(b => ({ id: uid(), ...b })),
     hirdetesek: (P.hirdetesek || []).map(a => ({ id: uid(), file: String(a.src || '').replace(/^hirdetesek\//, ''), href: a.href || '', alt: a.alt || '', from: a.from || '', to: a.to || '', newTab: !!a.newTab }))
   };
@@ -78,8 +79,8 @@ async function loadAll() {
   published = await fetchPublished();
   const P = published || {}, D = fromPub(P);
   S.contact = m.contact || D.contact; S.impresszum = m.impresszum || D.impresszum; S.adatkezeles = m.adatkezeles || D.adatkezeles;
-  S.receptek = (m.receptek && m.receptek.list) || D.receptek; S.blog = (m.blog && m.blog.list) || D.blog; S.hirdetesek = (m.hirdetesek && m.hirdetesek.list) || D.hirdetesek;
-  S.receptek.forEach(r => r.id = r.id || uid()); S.blog.forEach(b => b.id = b.id || uid());
+  S.receptek = (m.receptek && m.receptek.list) || D.receptek; S.blog = (m.blog && m.blog.list) || D.blog; S.hirek = (m.hirek && m.hirek.list) || D.hirek; S.hirdetesek = (m.hirdetesek && m.hirdetesek.list) || D.hirdetesek;
+  S.receptek.forEach(r => r.id = r.id || uid()); S.blog.forEach(b => b.id = b.id || uid()); S.hirek.forEach(h => h.id = h.id || uid());
   meta = m.meta || { cookieVersion: (P.cookieVersion || 1), stats: P.stats || { mode: 'apps-script' }, publishedHash: '' };
 }
 async function syncFromPublished() {
@@ -90,24 +91,58 @@ async function syncFromPublished() {
   meta.cookieVersion = P.cookieVersion || 1; meta.stats = P.stats || { mode: 'apps-script' };
   for (const a of S.hirdetesek) await idb.del('ad:' + a.id);
   meta.publishedHash = draftHash();
-  await Promise.all([saveDoc('contact', S.contact), saveDoc('impresszum', S.impresszum), saveDoc('adatkezeles', S.adatkezeles), saveDoc('receptek', { list: S.receptek }), saveDoc('blog', { list: S.blog }), saveDoc('hirdetesek', { list: S.hirdetesek }), saveDoc('meta', meta)]);
+  await Promise.all([saveDoc('contact', S.contact), saveDoc('impresszum', S.impresszum), saveDoc('adatkezeles', S.adatkezeles), saveDoc('receptek', { list: S.receptek }), saveDoc('blog', { list: S.blog }), saveDoc('hirek', { list: S.hirek }), saveDoc('hirdetesek', { list: S.hirdetesek }), saveDoc('meta', meta)]);
   toast('Szinkronizálva a közzétett oldallal.'); go('attekintes');
 }
 
 /* ---------- a közzétett tartalom összeállítása ---------- */
-function buildPublic(adFinal, blogFinal) {
+const IMGRE = /\.(jpe?g|png|webp|gif|avif)$/i;
+function resolveRef(ref, files) {       // „AD1” vagy „kep.png” → a tárházban lévő kép útvonala
+  ref = String(ref || '').trim().replace(/^\/+/, ''); if (!ref) return '';
+  const low = ref.toLowerCase(), cands = Object.keys(files).filter(p => IMGRE.test(p));
+  if (ref.includes('/')) return cands.find(p => p.toLowerCase() === low) || '';
+  const hit = cands.filter(p => { const b = p.split('/').pop().toLowerCase(); return IMGRE.test(ref) ? b === low : b.replace(IMGRE, '') === low; });
+  const pr = p => (/^ad\d+$/i.test(ref) && p.startsWith('hirdetesek/')) ? -1 : p.split('/').length;
+  hit.sort((a, b) => pr(a) - pr(b)); return hit[0] || '';
+}
+const pubNews = (h, imgs) => ({ title: h.title, date: h.date, text: h.text, images: imgs || h.images.map(i => i.ref), refs: h.images.map(i => i.ref), fbUrl: h.fbUrl || '', fbLabel: h.fbLabel || '', fbHide: !!h.fbHide });
+function buildPublic(adFinal, blogFinal, newsFinal) {
   const c = S.contact;
-  const o = { schema: 1, cookieVersion: meta.cookieVersion || 1, contact: c.contact, hours: c.hours,
+  return { schema: 1, cookieVersion: meta.cookieVersion || 1, contact: c.contact, hours: c.hours,
     impresszum: S.impresszum, adatkezeles: S.adatkezeles,
     receptek: S.receptek.map(({ id, ...r }) => r), blog: blogFinal || S.blog.map(b => ({ title: b.title, date: b.date, body: b.body, image: b.image || '', imageAlt: b.imageAlt || '' })),
+    hirek: newsFinal || S.hirek.map(h => pubNews(h)),
     hirdetesek: adFinal || S.hirdetesek.map(a => ({ src: a.file ? 'hirdetesek/' + a.file : '', href: a.href || '', alt: a.alt || '', from: a.from || '', to: a.to || '', newTab: !!a.newTab })),
     stats: meta.stats || { mode: 'apps-script' } };
-  return o;
 }
 const hash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return String(h); };
 const draftHash = () => hash(JSON.stringify(buildPublic()) + JSON.stringify(S.hirdetesek.map(a => a.pending ? 'p' + a.id : a.file)));
-const isDirty = () => draftHash() !== meta.publishedHash;
-function pubState() { const p = $('#pubstate'); const d = isDirty(); p.textContent = d ? 'Nem közzétett változás van' : 'Minden közzétéve'; p.className = 'pill' + (d ? ' dirty' : ''); }
+
+/* ---------- mi változott a közzétett változathoz képest ---------- */
+const canon = o => JSON.stringify(o, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(x => [x, v[x]])) : v);
+let DF = { list: [], items: {}, tabs: {}, del: {} };
+function diff() {
+  const P = published || {}, list = [], items = {}, tabs = {}, del = {};
+  const add = (tab, kind, label, id) => { list.push({ tab, kind, label }); tabs[tab] = (tabs[tab] || 0) + 1; if (id) items[id] = kind; };
+  if (canon({ c: S.contact.contact, h: S.contact.hours }) !== canon({ c: P.contact, h: P.hours })) add('kapcsolat', 'módosítva', 'Kapcsolat és nyitvatartás');
+  [['impresszum', 'Impresszum'], ['adatkezeles', 'Adatkezelési és süti tájékoztató']].forEach(([k, n]) => { const p = P[k] || { html: '', date: '' };
+    if (sanitize(S[k].html) !== sanitize(p.html) || S[k].date !== p.date) add(k, 'módosítva', n); });
+  if ((meta.cookieVersion || 1) !== (P.cookieVersion || 1)) add('adatkezeles', 'módosítva', 'Süti-verziószám: ' + (P.cookieVersion || 1) + ' → ' + (meta.cookieVersion || 1) + ' (a látogatónak újra el kell fogadnia)');
+  const ld = (tab, label, cur, pub, keyF, cmpF) => { const pm = new Map((pub || []).map(x => [keyF(x), x])), seen = new Set();
+    cur.forEach(x => { const k = keyF(x); seen.add(k); const p = pm.get(k); if (!p) add(tab, 'új', label + ': ' + k, x.id); else if (canon(cmpF(x)) !== canon(cmpF(p))) add(tab, 'módosítva', label + ': ' + k, x.id); });
+    (pub || []).forEach(p => { if (!seen.has(keyF(p))) { add(tab, 'törölve', label + ': ' + keyF(p)); (del[tab] = del[tab] || []).push(keyF(p)); } }); };
+  ld('receptek', 'Recept', S.receptek, P.receptek, x => x.name, ({ id, isNew, ...r }) => r);
+  ld('blog', 'Blog', S.blog, P.blog, x => x.title, b => ({ title: b.title, date: b.date, body: b.body, image: b.pending ? '#új' : (b.image || ''), imageAlt: b.imageAlt || '' }));
+  ld('hirek', 'Hír', S.hirek, P.hirek, x => x.title, h => ({ title: h.title, date: h.date, text: h.text, refs: h.refs || (h.images || []).map(i => typeof i === 'string' ? i : i.ref), fbUrl: h.fbUrl || '', fbLabel: h.fbLabel || '', fbHide: !!h.fbHide }));
+  const ads = a => ({ f: a.pending ? '#új' : a.file, href: a.href || '', alt: a.alt || '', from: a.from || '', to: a.to || '', newTab: !!a.newTab });
+  if (canon(S.hirdetesek.map(ads)) !== canon((P.hirdetesek || []).map(a => ads({ file: String(a.src || '').replace(/^hirdetesek\//, ''), ...a })))) add('hirdetesek', 'módosítva', 'Hirdetések (' + S.hirdetesek.length + ' db)');
+  if (canon(meta.stats || { mode: 'apps-script' }) !== canon(P.stats || { mode: 'apps-script' })) add('statisztika', 'módosítva', 'Statisztika beállítás');
+  return { list, items, tabs, del };
+}
+const isDirty = () => diff().list.length > 0;
+function pubState() { DF = diff(); const p = $('#pubstate'); const n = DF.list.length; p.textContent = n ? 'Nem közzétett változás: ' + n + ' (kattints a részletekért)' : 'Minden közzétéve'; p.className = 'pill' + (n ? ' dirty' : ''); renderTabs(); }
+const chg = id => DF.items[id] ? `<span class="chg">${DF.items[id]}</span>` : '';
+const chgBanner = tab => DF.tabs[tab] ? '<div class="chgbar">Ez a rész módosult a közzétett változathoz képest – a Közzététel gombbal teheted élővé.</div>' : '';
 
 /* ---------- rich text szerkesztő ---------- */
 function rte(id, html) {
@@ -139,14 +174,15 @@ function render2jpg(img, w, h, fx = .5, fy = .5) {       // w×h kimenet, kitöl
 const b64 = d => d.split(',')[1];
 
 /* ---------- nézetek ---------- */
-const TABS = [['attekintes', 'Áttekintés / Közzététel'], ['kapcsolat', 'Kapcsolat és nyitvatartás'], ['impresszum', 'Impresszum'], ['adatkezeles', 'Adatkezelés és süti'], ['receptek', 'Receptek'], ['blog', 'Blog'], ['hirdetesek', 'Hirdetések'], ['statisztika', 'Statisztika'], ['beallitasok', 'Beállítások']];
-function renderTabs() { $('#tabs').innerHTML = TABS.map(([k, n]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${n}</button>`).join(''); }
+const TABS = [['attekintes', 'Áttekintés / Közzététel'], ['kapcsolat', 'Kapcsolat és nyitvatartás'], ['impresszum', 'Impresszum'], ['adatkezeles', 'Adatkezelés és süti'], ['receptek', 'Receptek'], ['blog', 'Blog'], ['hirek', 'Hírek'], ['hirdetesek', 'Hirdetések'], ['statisztika', 'Statisztika'], ['beallitasok', 'Beállítások']];
+function renderTabs() { $('#tabs').innerHTML = TABS.map(([k, n]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${n}${DF.tabs[k] ? `<span class="chg">${DF.tabs[k]}</span>` : ''}</button>`).join(''); }
 const V = {};
-function go(t) { tab = t; renderTabs(); $('#main').innerHTML = ''; V[t](); pubState(); window.scrollTo(0, 0); }
+function go(t) { tab = t; DF = diff(); renderTabs(); $('#main').innerHTML = ''; V[t](); pubState(); window.scrollTo(0, 0); }
 
 V.attekintes = () => {
   $('#main').innerHTML = `<h2>Áttekintés és közzététel</h2>${published ? '' : `<div class="warn" style="margin-bottom:12px"><b>A közzétett tartalom nem érhető el.</b> Az admin ezt a címet próbálta megnyitni: <code>${esc(siteBase())}content/site.js</code>. Nyisd meg ezt a címet külön lapon: ha 404-et kapsz, a weboldal fájljai (a content mappa) még nincsenek feltöltve a tárházba, vagy a GitHub Pages nincs bekapcsolva. Ellenőrizd a Beállításokban a tárház nevét is.</div>`}<div class="card"><p>A módosítások először <b>vázlatként</b> mentődnek (Firebase). A weboldalon csak a <b>Közzététel</b> után jelennek meg: ilyenkor a rendszer egyetlen mentéssel feltölti a tartalmat és a képeket a weboldal tárhelyére (GitHub). Az oldalon a változás kb. 1–2 perc múlva látszik.</p>
   <p class="muted">Süti-tájékoztató verziószáma jelenleg: <b>${meta.cookieVersion}</b>. Hirdetések: <b>${S.hirdetesek.length}</b>, receptek: <b>${S.receptek.length}</b>, blogbejegyzések: <b>${S.blog.length}</b>.</p>
+  ${DF.list.length ? `<h3>Nem közzétett változások (${DF.list.length})</h3>${DF.list.map(c => `<div class="item changed"><span class="chg">${c.kind}</span><div class="t">${esc(c.label)}</div><button data-tab="${c.tab}">Megnyitás</button></div>`).join('')}` : '<p class="muted">Nincs közzétételre váró változás.</p>'}
   <div class="row"><button class="primary" data-act="publish">Közzététel a weboldalra</button><button data-act="download">Fájlok letöltése (kézi feltöltéshez)</button><button data-act="sync">Szinkronizálás a közzétett oldalról</button></div><p id="pubmsg" class="muted"></p></div>
   <div class="warn">A szerkesztők személyes adatai (e-mail, belépési idő) a Firebase-ben maradnak; a látogatók böngészője a Firebase-hez nem fordul. Jelszót, tokent vagy admin-címet a weboldal kódjába soha ne írj.</div>`;
 };
@@ -155,7 +191,7 @@ V.kapcsolat = () => {
   const c = S.contact.contact, h = S.contact.hours;
   const row = d => { const x = h.find(r => r.d === d) || { d, s: [] }, s = x.s.map(t => t.split('-')); return `<tr data-d="${d}"><td><b>${DAYS[d]}</b></td><td><label class="inl"><input type="checkbox" class="zarva" ${x.s.length ? '' : 'checked'}> Zárva</label></td>` +
     [0, 1, 2].map(i => `<td><input type="time" class="a" value="${esc(s[i] ? s[i][0] : '')}"> – <input type="time" class="b" value="${esc(s[i] ? s[i][1] : '')}"></td>`).join('') + '</tr>'; };
-  $('#main').innerHTML = `<h2>Kapcsolat és nyitvatartás</h2><div class="card"><p class="muted">Az itt megadott adatok a weboldal minden helyén (főoldal, telefonpanel, impresszum, tájékoztatók, aloldalak, színezők lábléce) automatikusan megváltoznak.</p>
+  $('#main').innerHTML = `<h2>Kapcsolat és nyitvatartás</h2>${chgBanner('kapcsolat')}<div class="card"><p class="muted">Az itt megadott adatok a weboldal minden helyén (főoldal, telefonpanel, impresszum, tájékoztatók, aloldalak, színezők lábléce) automatikusan megváltoznak.</p>
   <div class="g2"><div><label>Telefonszám</label><input id="c-phone" value="${esc(c.phone)}"></div><div><label>E-mail-cím</label><input id="c-email" value="${esc(c.email)}"></div></div>
   <label>Cím (irányítószámmal)</label><input id="c-address" value="${esc(c.address)}">
   <div class="g2"><div><label>Facebook-oldal címe</label><input id="c-fb" value="${esc(c.facebook)}"></div><div><label>Instagram-oldal címe</label><input id="c-ig" value="${esc(c.instagram)}"></div></div>
@@ -181,7 +217,7 @@ function saveContact() {
 
 function legalView(key, title, hint) {
   const b = S[key];
-  $('#main').innerHTML = `<h2>${title}</h2><div class="card"><p class="muted">${hint} A <code>{{tel}}</code>, <code>{{email}}</code>, <code>{{cim}}</code>, <code>{{telhref}}</code> jelek automatikusan a Kapcsolat fülön megadott adatra cserélődnek.</p>${rte(key, b.html)}
+  $('#main').innerHTML = `<h2>${title}</h2>${chgBanner(key)}<div class="card"><p class="muted">${hint} A <code>{{tel}}</code>, <code>{{email}}</code>, <code>{{cim}}</code>, <code>{{telhref}}</code> jelek automatikusan a Kapcsolat fülön megadott adatra cserélődnek.</p>${rte(key, b.html)}
   <label>Dátum (a szöveg alján jelenik meg)</label><input id="l-date" value="${esc(b.date)}">
   ${key === 'adatkezeles' ? `<label class="inl"><input type="checkbox" id="l-bump" checked> Új süti-tájékoztató verziószám (a látogatóknak újra el kell fogadniuk a sütibeállítást) – jelenlegi: ${meta.cookieVersion}</label>` : ''}
   <div class="row"><button class="primary" data-act="save-legal" data-k="${key}">Mentés (vázlat)</button><button data-act="legal-today" data-k="${key}">Dátum: ma</button></div></div>`;
@@ -197,12 +233,13 @@ async function saveLegal(k) {
 }
 
 /* --- receptek --- */
-function listView(key, title, items, label, sub) {
-  $('#main').innerHTML = `<h2>${title}</h2><div class="row"><button class="primary" data-act="new-${key}">+ Új ${label}</button><input id="q" placeholder="Keresés…" style="max-width:260px"></div><div id="list"></div>`;
-  const draw = () => { const q = $('#q').value.toLowerCase(); $('#list').innerHTML = items.filter(x => !q || (x.name || x.title || '').toLowerCase().includes(q)).map(x => `<div class="item"><div class="t"><b>${esc(x.name || x.title)}</b><small>${esc(sub(x))}</small></div><button data-act="edit-${key}" data-id="${x.id}">Szerkesztés</button><button class="danger" data-act="del-${key}" data-id="${x.id}">Törlés</button></div>`).join('') || '<p class="muted">Nincs elem.</p>'; };
+function listView(key, title, items, label, sub, tabKey) {
+  $('#main').innerHTML = `<h2>${title}</h2><div class="row"><button class="primary" data-act="new-${key}">+ Új ${label}</button><input id="q" placeholder="Keresés…" style="max-width:260px"></div><div id="list"></div><div id="dels"></div>`;
+  const draw = () => { const q = $('#q').value.toLowerCase(); $('#list').innerHTML = items.filter(x => !q || (x.name || x.title || '').toLowerCase().includes(q)).map(x => `<div class="item ${DF.items[x.id] ? 'changed' : ''}"><div class="t"><b>${esc(x.name || x.title)}</b>${chg(x.id)}<small>${esc(sub(x))}</small></div><button data-act="edit-${key}" data-id="${x.id}">Szerkesztés</button><button class="danger" data-act="del-${key}" data-id="${x.id}">Törlés</button></div>`).join('') || '<p class="muted">Nincs elem.</p>'; };
   $('#q').oninput = draw; draw();
+  const d = DF.del[tabKey]; if (d && d.length) $('#dels').innerHTML = '<div class="chgbar"><b>Törölve, a közzétételig még látszik az élő oldalon:</b> ' + d.map(esc).join(', ') + '</div>';
 }
-V.receptek = () => listView('recept', 'Receptek', S.receptek, 'recept', r => r.cat + ' · ' + r.serv);
+V.receptek = () => listView('recept', 'Receptek', S.receptek, 'recept', r => r.cat + ' · ' + r.serv, 'receptek');
 const lines = id => $(id).value.split('\n').map(x => x.trim()).filter(Boolean);
 function receptForm(id) {
   const r = S.receptek.find(x => x.id === id) || { id: uid(), name: '', cat: '', desc: '', serv: '', prep: '', cook: '', oven: '', ingredients: [], steps: [], tip: '', allergens: '', isNew: true };
@@ -222,7 +259,7 @@ async function saveRecept(id, isNew) {
 }
 
 /* --- blog --- */
-V.blog = () => listView('blog', 'Blogbejegyzések', S.blog, 'bejegyzés', b => b.date || '');
+V.blog = () => listView('blog', 'Blogbejegyzések', S.blog, 'bejegyzés', b => b.date || '', 'blog');
 async function blogImgSrc(b) { if (b.pending) { const d = await idb.get('blog:' + b.id); return d || ''; } return b.image ? siteBase() + b.image : ''; }
 async function blogForm(id) {
   const b = S.blog.find(x => x.id === id) || { id: uid(), title: '', date: today(), body: '', image: '', imageAlt: '', isNew: true };
@@ -244,6 +281,61 @@ async function saveBlog(id, isNew) {
   } catch (e) { fail(e); }
 }
 
+/* --- hírek --- */
+V.hirek = () => listView('hirek', 'Hírek (a főoldali hírablak)', S.hirek, 'hír', h => (h.date || '') + ' · ' + h.images.length + ' kép', 'hirek');
+let NEWS = null, repoCache = null;
+async function repoFiles(force) {
+  if (repoCache && !force) return repoCache;
+  try { const br = settings.branch || 'main', ref = await gh('/git/ref/heads/' + encodeURIComponent(br)), cm = await gh('/git/commits/' + ref.object.sha), tr = await gh('/git/trees/' + cm.tree.sha + '?recursive=1'); const f = {}; tr.tree.forEach(t => { if (t.type === 'blob') f[t.path] = t.sha; }); repoCache = f; } catch (e) { repoCache = null; }
+  return repoCache;
+}
+async function knownFiles() {       // a tárház képei + a hirdetések jövőbeli AD1, AD2… nevei
+  const f = Object.assign({}, await repoFiles() || {});
+  Object.keys(f).forEach(p => { if (/^hirdetesek\/AD\d+\./i.test(p)) delete f[p]; });
+  S.hirdetesek.forEach((a, i) => { f['hirdetesek/AD' + (i + 1) + '.' + (a.pending ? 'jpg' : ((a.file.split('.').pop() || 'jpg').toLowerCase()))] = 'ad:' + i; });
+  return f;
+}
+function readNewsFields() { const h = NEWS; h.title = $('#n-title').value.trim(); h.date = $('#n-date').value || today(); h.text = $('#n-text').value; h.fbUrl = $('#n-fburl').value.trim(); h.fbLabel = $('#n-fblabel').value.trim(); h.fbHide = $('#n-fbhide').checked; }
+async function newsForm(id) {
+  const h = S.hirek.find(x => x.id === id);
+  NEWS = h ? JSON.parse(JSON.stringify(h)) : { id: uid(), title: '', date: today(), text: '', images: [], fbUrl: '', fbLabel: '', fbHide: false, isNew: true };
+  return renderNewsForm();
+}
+async function renderNewsForm() {
+  const files = await knownFiles(), h = NEWS;
+  const thumbs = await Promise.all(h.images.map(async (im, i) => {
+    let src = '', note = '';
+    if (im.pend) { src = (await idb.get('img:' + im.ref)) || ''; note = 'új kép – a Közzététellel kerül a tárhelyre'; }
+    else { const p = resolveRef(im.ref, files); if (p) { src = String(files[p]).startsWith('ad:') ? await adThumb(S.hirdetesek[+files[p].slice(3)]) : siteBase() + p; note = p; } else note = repoCache ? 'ilyen nevű kép nem található a tárházban' : 'nem ellenőrizhető (GitHub-token nélkül)'; }
+    return `<div class="item"><img src="${esc(src)}" alt="" style="width:120px;height:60px;object-fit:cover;border-radius:6px;background:#e5eae6"><div class="t"><b>${esc(im.ref)}</b><small>${esc(note)}</small></div><button data-act="n-up" data-i="${i}">↑</button><button data-act="n-down" data-i="${i}">↓</button><button class="danger" data-act="n-rm" data-i="${i}">✕</button></div>`;
+  }));
+  const names = [...new Set(Object.keys(files).filter(p => IMGRE.test(p)).map(p => p.split('/').pop()).concat(S.hirdetesek.map((a, i) => 'AD' + (i + 1))))];
+  $('#main').innerHTML = `<h2>${h.isNew ? 'Új hír' : 'Hír szerkesztése'}</h2><div class="card"><label>Cím</label><input id="n-title" value="${esc(h.title)}"><label>Dátum</label><input id="n-date" type="date" value="${esc(h.date)}">
+  <label>Szöveg (üres sor = új bekezdés)</label><textarea id="n-text" style="min-height:140px">${esc(h.text)}</textarea>
+  <h3>Képek (legfeljebb 10)</h3><div id="n-imgs">${thumbs.join('') || '<p class="muted">Nincs kép.</p>'}</div>
+  <label>Új kép feltöltése a gépedről (több is választható)</label><input type="file" id="n-files" accept="image/*" multiple>
+  <label>Vagy a tárházban már meglévő kép fájlneve (pl. <code>AD1</code> = az 1. hirdetés képe, vagy <code>kep.png</code>)</label>
+  <div class="row" style="margin-top:0"><input id="n-ref" list="n-names" placeholder="AD1" style="max-width:320px"><datalist id="n-names">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist><button data-act="n-addref">Hozzáadás</button></div>
+  <h3>Facebook-gomb</h3><label class="inl"><input type="checkbox" id="n-fbhide" ${h.fbHide ? 'checked' : ''}> Ne jelenjen meg gomb ennél a hírnél</label>
+  <div class="g2"><div><label>Gomb felirata (üresen: „Megtekintés Facebookon”)</label><input id="n-fblabel" value="${esc(h.fbLabel)}"></div><div><label>Gomb hivatkozása (üresen: a gyógyszertár Facebook-oldala)</label><input id="n-fburl" placeholder="https://…" value="${esc(h.fbUrl)}"></div></div>
+  <div class="row"><button class="primary" data-act="save-hirek" data-id="${h.id}" data-new="${h.isNew ? 1 : ''}">Mentés (vázlat)</button><button data-act="back">Mégse</button></div></div>`;
+}
+async function saveNews(id, isNew) {
+  readNewsFields(); const h = NEWS;
+  if (!h.title || !h.text.trim()) return toast('A cím és a szöveg kötelező.', true);
+  if (h.fbUrl && !/^https:\/\//.test(h.fbUrl)) return toast('A Facebook-gomb hivatkozása https:// kezdetű legyen.', true);
+  const item = { id, title: h.title, date: h.date, text: h.text, images: h.images, fbUrl: h.fbUrl, fbLabel: h.fbLabel, fbHide: h.fbHide };
+  if (isNew) S.hirek.push(item); else S.hirek[S.hirek.findIndex(x => x.id === id)] = item;
+  try { await saveDoc('hirek', { list: S.hirek }); toast('Mentve (vázlat).'); go('hirek'); } catch (e) { fail(e); }
+}
+document.addEventListener('change', async e => {
+  if (e.target.id !== 'n-files' || !NEWS) return; readNewsFields();
+  try { for (const f of e.target.files) { if (NEWS.images.length >= 10) { toast('Legfeljebb 10 kép lehet.', true); break; }
+      const img = await loadImg(f), k = Math.min(1, 1400 / img.width), path = 'kepek/hirek/' + NEWS.id + '-' + uid() + '.jpg';
+      await idb.set('img:' + path, render2jpg(img, Math.round(img.width * k), Math.round(img.height * k))); NEWS.images.push({ ref: path, pend: true }); }
+    renderNewsForm(); } catch (err) { fail(err); }
+});
+
 /* --- hirdetések --- */
 async function adThumb(a) { return a.pending ? (await idb.get('ad:' + a.id)) || '' : (a.file ? siteBase() + 'hirdetesek/' + a.file + '?t=' + (published ? published.rev : 0) : ''); }
 V.hirdetesek = async () => {
@@ -253,7 +345,7 @@ V.hirdetesek = async () => {
   <label>Leírás (képernyőolvasónak)</label><input data-f="alt" data-i="${i}" value="${esc(a.alt || '')}">
   <div class="g2"><div><label>Megjelenés kezdete</label><input type="date" data-f="from" data-i="${i}" value="${esc(a.from || '')}"></div><div><label>Megjelenés vége</label><input type="date" data-f="to" data-i="${i}" value="${esc(a.to || '')}"></div></div>
   <label class="inl"><input type="checkbox" data-f="newTab" data-i="${i}" ${a.newTab ? 'checked' : ''}> Új lapon nyíljon</label></div></div>`));
-  $('#main').innerHTML = `<h2>Főoldali hirdetések</h2><div class="card"><p class="muted">Kép: 2,4 : 1 arány (ajánlott 1920 × 800 px); a feltöltött képet a rendszer automatikusan erre a méretre vágja. A sorrend a lista sorrendje (húzással vagy a nyilakkal); közzétételkor a fájlok automatikusan AD1, AD2… nevet kapnak. <b>Gyógyszerhirdetésen a kötelező figyelmeztetés a képen legyen.</b></p>
+  $('#main').innerHTML = `<h2>Főoldali hirdetések</h2>${chgBanner('hirdetesek')}<div class="card"><p class="muted">Kép: 2,4 : 1 arány (ajánlott 1920 × 800 px); a feltöltött képet a rendszer automatikusan erre a méretre vágja. A sorrend a lista sorrendje (húzással vagy a nyilakkal); közzétételkor a fájlok automatikusan AD1, AD2… nevet kapnak. <b>Gyógyszerhirdetésen a kötelező figyelmeztetés a képen legyen.</b></p>
   <datalist id="pages">${PAGES.map(p => `<option value="${p}">`).join('')}</datalist>
   <label>Új hirdetés képe</label><input type="file" id="ad-file" accept="image/*"><div id="ad-crop"></div></div><div id="ads">${items.join('') || '<p class="muted">Nincs hirdetés – a főoldalon a panel nem jelenik meg.</p>'}</div><div class="row"><button class="primary" data-act="save-ads">Mentés (vázlat)</button></div>`;
   $('#ad-file').onchange = async e => { const f = e.target.files[0]; if (f) cropUI(await loadImg(f)); };
@@ -277,7 +369,7 @@ document.addEventListener('dragend', () => { dragI = null; });
 /* --- statisztika --- */
 V.statisztika = () => {
   const st = meta.stats || { mode: 'apps-script' };
-  $('#main').innerHTML = `<h2>Statisztika</h2><div class="card"><p>A névtelen látogatottságmérés (csak „Statisztika” hozzájárulással) jelenleg a Google Apps Script/Táblázat felé küld. Itt előkészítheted az átvitelt a Firestore-ba (a Security Rules és az utasítások a dokumentációban vannak).</p>
+  $('#main').innerHTML = `<h2>Statisztika</h2>${chgBanner('statisztika')}<div class="card"><p>A névtelen látogatottságmérés (csak „Statisztika” hozzájárulással) jelenleg a Google Apps Script/Táblázat felé küld. Itt előkészítheted az átvitelt a Firestore-ba (a Security Rules és az utasítások a dokumentációban vannak).</p>
   <label>Mérés célja</label><select id="st-mode"><option value="apps-script" ${st.mode !== 'firestore' ? 'selected' : ''}>Google Apps Script (jelenlegi)</option><option value="firestore" ${st.mode === 'firestore' ? 'selected' : ''}>Firebase Firestore (előkészített)</option></select>
   <div class="warn" style="margin-top:10px">Ha átváltasz Firestore-ra: az Adatkezelési tájékoztató 6. és 10. pontját (adatfeldolgozó, megőrzés) frissítened kell, és a közzététel után az új süti-verziószámmal újra kell kérni a hozzájárulást.</div>
   <div class="row"><button class="primary" data-act="save-stats">Mentés (vázlat)</button><button data-act="load-stats">Firestore-ban lévő mérés megtekintése (utolsó 30 nap)</button></div><div id="stout"></div></div>`;
@@ -341,7 +433,16 @@ async function publish() {
       if (image) blogKeep.add(image); blogFinal.push({ title: b.title, date: b.date, body: b.body, image, imageAlt: b.imageAlt || '' }); }
     blogKeep.forEach(p => keep.add(p));
     Object.keys(have).forEach(p => { if (p.startsWith('kepek/blog/') && !keep.has(p)) entries.push({ path: p, mode: '100644', type: 'blob', sha: null }); });
-    const pub = buildPublic(adFinal, blogFinal); pub.rev = Date.now();
+    const finalFiles = Object.assign({}, have); entries.forEach(e => { if (e.sha === null) delete finalFiles[e.path]; else if (e.sha) finalFiles[e.path] = e.sha; });
+    const newsFinal = [];
+    for (const h of S.hirek) { const imgs = [], refs = [];
+      for (const im of h.images) { let p;
+        if (im.pend) { say('Hír-kép feltöltése…'); const d = await idb.get('img:' + im.ref); if (!d) throw new Error('A(z) „' + h.title + '” hír egyik képe elveszett – töltsd fel újra.'); p = im.ref; add(p, await blob(b64(d))); }
+        else { p = resolveRef(im.ref, finalFiles); if (!p) throw new Error('A(z) „' + h.title + '” hír „' + im.ref + '” képe nem található a tárházban.'); keep.add(p); }
+        imgs.push(p); refs.push(im.ref); }
+      newsFinal.push({ title: h.title, date: h.date, text: h.text, images: imgs, refs, fbUrl: h.fbUrl || '', fbLabel: h.fbLabel || '', fbHide: !!h.fbHide }); }
+    Object.keys(have).forEach(p => { if (p.startsWith('kepek/hirek/') && !keep.has(p)) entries.push({ path: p, mode: '100644', type: 'blob', sha: null }); });
+    const pub = buildPublic(adFinal, blogFinal, newsFinal); pub.rev = Date.now();
     const text = siteJs(pub); entries.push({ path: 'content/site.js', mode: '100644', type: 'blob', content: text });
     say('Mentés a tárhelyre…');
     const nt = await gh('/git/trees', { method: 'POST', body: { base_tree: commit.tree.sha, tree: entries } });
@@ -349,9 +450,10 @@ async function publish() {
     await gh('/git/refs/heads/' + encodeURIComponent(br), { method: 'PATCH', body: { sha: nc.sha } });
     // helyi állapot: a képek átnevezve, a függő képek feltöltve
     for (let i = 0; i < S.hirdetesek.length; i++) { const a = S.hirdetesek[i]; if (a.pending) await idb.del('ad:' + a.id); a.file = newAds[i]; a.pending = false; }
-    S.blog.forEach((b, i) => { b.image = blogFinal[i].image; b.pending = false; });
+    for (const h of S.hirek) for (const im of h.images) if (im.pend) { await idb.del('img:' + im.ref); im.pend = false; }
+    S.blog.forEach((b, i) => { b.image = blogFinal[i].image; b.pending = false; }); repoCache = null;
     published = pub; meta.publishedHash = draftHash();
-    await Promise.all([saveDoc('hirdetesek', { list: S.hirdetesek }), saveDoc('blog', { list: S.blog }), saveDoc('meta', meta)]);
+    await Promise.all([saveDoc('hirdetesek', { list: S.hirdetesek }), saveDoc('blog', { list: S.blog }), saveDoc('hirek', { list: S.hirek }), saveDoc('meta', meta)]);
     for (const b of S.blog) await idb.del('blog:' + b.id);
     say(''); toast('Közzétéve. Az élő oldalon kb. 1–2 perc múlva jelenik meg.'); pubState();
   } catch (e) { say(''); fail(e); }
@@ -381,11 +483,15 @@ document.addEventListener('click', async e => {
     if (a === 'del-recept') { const r = S.receptek.find(x => x.id === id); if (await confirmBox('Biztosan törlöd ezt a receptet: „' + r.name + '”? A törlés a közzétételkor lép életbe.')) { S.receptek = S.receptek.filter(x => x.id !== id); await saveDoc('receptek', { list: S.receptek }); toast('Törölve (vázlat).'); go('receptek'); } return; }
     if (a === 'new-blog') return blogForm(); if (a === 'edit-blog') return blogForm(id); if (a === 'save-blog') return saveBlog(id, !!t.dataset.new);
     if (a === 'del-blog') { const b = S.blog.find(x => x.id === id); if (await confirmBox('Biztosan törlöd ezt a bejegyzést: „' + b.title + '”? A törlés a közzétételkor lép életbe.')) { S.blog = S.blog.filter(x => x.id !== id); await idb.del('blog:' + id); await saveDoc('blog', { list: S.blog }); toast('Törölve (vázlat).'); go('blog'); } return; }
+    if (a === 'new-hirek') return newsForm(); if (a === 'edit-hirek') return newsForm(id); if (a === 'save-hirek') return saveNews(id, !!t.dataset.new);
+    if (a === 'del-hirek') { const h = S.hirek.find(x => x.id === id); if (await confirmBox('Biztosan törlöd ezt a hírt: „' + h.title + '”? A törlés a közzétételkor lép életbe.')) { for (const im of h.images) if (im.pend) await idb.del('img:' + im.ref); S.hirek = S.hirek.filter(x => x.id !== id); await saveDoc('hirek', { list: S.hirek }); toast('Törölve (vázlat).'); go('hirek'); } return; }
+    if (a === 'n-rm' || a === 'n-up' || a === 'n-down') { readNewsFields(); if (a === 'n-rm') { const [x] = NEWS.images.splice(i, 1); if (x.pend) await idb.del('img:' + x.ref); } else move(NEWS.images, i, i + (a === 'n-up' ? -1 : 1)); return renderNewsForm(); }
+    if (a === 'n-addref') { readNewsFields(); const v = $('#n-ref').value.trim(); if (!v) return; if (NEWS.images.length >= 10) return toast('Legfeljebb 10 kép lehet.', true); const files = await knownFiles(); if (repoCache && !resolveRef(v, files)) return toast('Nincs ilyen nevű kép a tárházban: ' + v, true); NEWS.images.push({ ref: v }); return renderNewsForm(); }
     if (a === 'back') return go(tab);
     if (a === 'ad-up' || a === 'ad-down') { move(S.hirdetesek, i, i + (a === 'ad-up' ? -1 : 1)); return go('hirdetesek'); }
     if (a === 'ad-del') { if (await confirmBox('Biztosan törlöd ezt a hirdetést (AD' + (i + 1) + ')? A későbbi hirdetések sorszáma automatikusan előrébb csúszik.')) { const [x] = S.hirdetesek.splice(i, 1); if (x.pending) await idb.del('ad:' + x.id); await saveDoc('hirdetesek', { list: S.hirdetesek }); toast('Törölve (vázlat).'); go('hirdetesek'); } return; }
     if (a === 'save-ads') { const bad = S.hirdetesek.find(x => x.href && !/^(https:\/\/|[A-Za-z0-9_\-./#]+$)/.test(x.href)); if (bad) return toast('A hivatkozás https:// kezdetű vagy saját oldal legyen.', true); await saveDoc('hirdetesek', { list: S.hirdetesek }); toast('Mentve (vázlat).'); pubState(); return; }
-    if (a === 'save-stats') { const m = $('#st-mode').value; meta.stats = m === 'firestore' ? { mode: 'firestore', firebase: { projectId: cfg.projectId, apiKey: cfg.apiKey } } : { mode: 'apps-script' }; await saveDoc('meta', meta); toast('Mentve (vázlat).'); pubState(); return; }
+    if (a === 'save-stats') { const m = $('#st-mode').value; const oldMode = (meta.stats || {}).mode || 'apps-script'; if (oldMode !== m) meta.cookieVersion = (meta.cookieVersion || 1) + 1; meta.stats = m === 'firestore' ? { mode: 'firestore', firebase: { projectId: cfg.projectId, apiKey: cfg.apiKey } } : { mode: 'apps-script' }; await saveDoc('meta', meta); toast('Mentve (vázlat).'); pubState(); return; }
     if (a === 'load-stats') return loadStats();
     if (a === 'save-settings') { settings = { owner: $('#s-owner').value.trim(), repo: $('#s-repo').value.trim(), branch: $('#s-branch').value.trim() || 'main', siteUrl: $('#s-site').value.trim() }; const tk = $('#s-token').value.trim(); if (tk) localStorage.setItem('gy_gh_token', tk); await saveDoc('settings', settings); toast('Mentve.'); return go('beallitasok'); }
     if (a === 'forget-token') { localStorage.removeItem('gy_gh_token'); toast('Token törölve erről az eszközről.'); return go('beallitasok'); }
@@ -393,6 +499,7 @@ document.addEventListener('click', async e => {
   } catch (err) { fail(err); }
 });
 $('#btn-login').onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch(e => { $('#login-msg').textContent = 'Belépési hiba: ' + (e.code || e.message); });
+$('#pubstate').onclick = () => go('attekintes');
 $('#btn-out').onclick = () => { $('#menu').hidden = true; signOut(auth); };
 $('#btn-prof').onclick = e => { e.stopPropagation(); const m = $('#menu'); m.hidden = !m.hidden; $('#btn-prof').setAttribute('aria-expanded', String(!m.hidden)); };
 document.addEventListener('click', e => { if (!e.target.closest('#prof')) $('#menu').hidden = true; });
