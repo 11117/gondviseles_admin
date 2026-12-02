@@ -51,20 +51,47 @@ let meta = {}, settings = {}, tab = 'attekintes';
 const KEYS = ['contact', 'impresszum', 'adatkezeles', 'receptek', 'blog', 'hirdetesek'];
 
 async function saveDoc(id, obj) { await setDoc(doc(db, 'site', id), { json: JSON.stringify(obj), updatedAt: Timestamp.now() }); }
+const siteBase = () => {          // innen olvassa az admin a közzétett oldal tartalmát és képeit
+  const u = (settings.siteUrl || '').trim(); if (/^https:\/\//.test(u)) return u.replace(/\/*$/, '/');
+  if (settings.owner && settings.repo) { const o = settings.owner, r = settings.repo; return 'https://' + o + '.github.io/' + (r.toLowerCase() === (o + '.github.io').toLowerCase() ? '' : r + '/'); }
+  return '../';
+};
+async function fetchPublished() {
+  for (const base of [siteBase(), '../']) {
+    try { const r = await fetch(base + 'content/site.js?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) continue;
+      const p = JSON.parse((await r.text()).replace(/^[^{]*/, '').replace(/;\s*$/, '')); if (p && typeof p === 'object') return p; } catch (e) {}
+  }
+  return null;
+}
+function fromPub(P) {
+  return {
+    contact: { contact: P.contact || { phone: '', email: '', address: '', facebook: '', instagram: '' }, hours: P.hours || [0, 1, 2, 3, 4, 5, 6].map(d => ({ d, s: [] })) },
+    impresszum: P.impresszum || { html: '', date: huDate() }, adatkezeles: P.adatkezeles || { html: '', date: huDate() },
+    receptek: (P.receptek || []).map(r => ({ id: uid(), ...r })), blog: (P.blog || []).map(b => ({ id: uid(), ...b })),
+    hirdetesek: (P.hirdetesek || []).map(a => ({ id: uid(), file: String(a.src || '').replace(/^hirdetesek\//, ''), href: a.href || '', alt: a.alt || '', from: a.from || '', to: a.to || '', newTab: !!a.newTab }))
+  };
+}
 async function loadAll() {
   const snap = await getDocs(collection(db, 'site')); const m = {};
   snap.forEach(d => { try { m[d.id] = JSON.parse(d.data().json); } catch (e) {} });
-  try { const t = await (await fetch('../content/site.js?t=' + Date.now())).text(); published = JSON.parse(t.replace(/^[^{]*/, '').replace(/;\s*$/, '')); } catch (e) { published = null; }
-  const P = published || {};
-  S.contact = m.contact || { contact: P.contact || { phone: '', email: '', address: '', facebook: '', instagram: '' }, hours: P.hours || [0, 1, 2, 3, 4, 5, 6].map(d => ({ d, s: [] })) };
-  S.impresszum = m.impresszum || P.impresszum || { html: '', date: huDate() };
-  S.adatkezeles = m.adatkezeles || P.adatkezeles || { html: '', date: huDate() };
-  S.receptek = (m.receptek && m.receptek.list) || P.receptek || [];
-  S.blog = (m.blog && m.blog.list) || P.blog || [];
-  S.hirdetesek = (m.hirdetesek && m.hirdetesek.list) || (P.hirdetesek || []).map(a => ({ id: uid(), file: (a.src || '').replace(/^hirdetesek\//, ''), ...a }));
+  settings = m.settings || { owner: '', repo: '', branch: 'main' };
+  published = await fetchPublished();
+  const P = published || {}, D = fromPub(P);
+  S.contact = m.contact || D.contact; S.impresszum = m.impresszum || D.impresszum; S.adatkezeles = m.adatkezeles || D.adatkezeles;
+  S.receptek = (m.receptek && m.receptek.list) || D.receptek; S.blog = (m.blog && m.blog.list) || D.blog; S.hirdetesek = (m.hirdetesek && m.hirdetesek.list) || D.hirdetesek;
   S.receptek.forEach(r => r.id = r.id || uid()); S.blog.forEach(b => b.id = b.id || uid());
   meta = m.meta || { cookieVersion: (P.cookieVersion || 1), stats: P.stats || { mode: 'apps-script' }, publishedHash: '' };
-  settings = m.settings || { owner: '', repo: '', branch: 'main' };
+}
+async function syncFromPublished() {
+  if (!await confirmBox('Felülírod a vázlatokat (kapcsolat, impresszum, adatkezelés, receptek, blog, hirdetések) a jelenleg közzétett oldal tartalmával? A még nem közzétett módosításaid elvesznek.', 'Igen, szinkronizálás')) return;
+  const P = await fetchPublished();
+  if (!P) return toast('A közzétett tartalom (content/site.js) nem érhető el. Ellenőrizd a Beállításokban a tárház nevét / a weboldal címét.', true);
+  published = P; Object.assign(S, fromPub(P));
+  meta.cookieVersion = P.cookieVersion || 1; meta.stats = P.stats || { mode: 'apps-script' };
+  for (const a of S.hirdetesek) await idb.del('ad:' + a.id);
+  meta.publishedHash = draftHash();
+  await Promise.all([saveDoc('contact', S.contact), saveDoc('impresszum', S.impresszum), saveDoc('adatkezeles', S.adatkezeles), saveDoc('receptek', { list: S.receptek }), saveDoc('blog', { list: S.blog }), saveDoc('hirdetesek', { list: S.hirdetesek }), saveDoc('meta', meta)]);
+  toast('Szinkronizálva a közzétett oldallal.'); go('attekintes');
 }
 
 /* ---------- a közzétett tartalom összeállítása ---------- */
@@ -120,7 +147,7 @@ function go(t) { tab = t; renderTabs(); $('#main').innerHTML = ''; V[t](); pubSt
 V.attekintes = () => {
   $('#main').innerHTML = `<h2>Áttekintés és közzététel</h2><div class="card"><p>A módosítások először <b>vázlatként</b> mentődnek (Firebase). A weboldalon csak a <b>Közzététel</b> után jelennek meg: ilyenkor a rendszer egyetlen mentéssel feltölti a tartalmat és a képeket a weboldal tárhelyére (GitHub). Az oldalon a változás kb. 1–2 perc múlva látszik.</p>
   <p class="muted">Süti-tájékoztató verziószáma jelenleg: <b>${meta.cookieVersion}</b>. Hirdetések: <b>${S.hirdetesek.length}</b>, receptek: <b>${S.receptek.length}</b>, blogbejegyzések: <b>${S.blog.length}</b>.</p>
-  <div class="row"><button class="primary" data-act="publish">Közzététel a weboldalra</button><button data-act="download">Fájlok letöltése (kézi feltöltéshez)</button></div><p id="pubmsg" class="muted"></p></div>
+  <div class="row"><button class="primary" data-act="publish">Közzététel a weboldalra</button><button data-act="download">Fájlok letöltése (kézi feltöltéshez)</button><button data-act="sync">Szinkronizálás a közzétett oldalról</button></div><p id="pubmsg" class="muted"></p></div>
   <div class="warn">A szerkesztők személyes adatai (e-mail, belépési idő) a Firebase-ben maradnak; a látogatók böngészője a Firebase-hez nem fordul. Jelszót, tokent vagy admin-címet a weboldal kódjába soha ne írj.</div>`;
 };
 
@@ -196,7 +223,7 @@ async function saveRecept(id, isNew) {
 
 /* --- blog --- */
 V.blog = () => listView('blog', 'Blogbejegyzések', S.blog, 'bejegyzés', b => b.date || '');
-async function blogImgSrc(b) { if (b.pending) { const d = await idb.get('blog:' + b.id); return d || ''; } return b.image ? '../' + b.image : ''; }
+async function blogImgSrc(b) { if (b.pending) { const d = await idb.get('blog:' + b.id); return d || ''; } return b.image ? siteBase() + b.image : ''; }
 async function blogForm(id) {
   const b = S.blog.find(x => x.id === id) || { id: uid(), title: '', date: today(), body: '', image: '', imageAlt: '', isNew: true };
   const src = await blogImgSrc(b);
@@ -218,7 +245,7 @@ async function saveBlog(id, isNew) {
 }
 
 /* --- hirdetések --- */
-async function adThumb(a) { return a.pending ? (await idb.get('ad:' + a.id)) || '' : (a.file ? '../hirdetesek/' + a.file + '?t=' + (published ? published.rev : 0) : ''); }
+async function adThumb(a) { return a.pending ? (await idb.get('ad:' + a.id)) || '' : (a.file ? siteBase() + 'hirdetesek/' + a.file + '?t=' + (published ? published.rev : 0) : ''); }
 V.hirdetesek = async () => {
   const items = await Promise.all(S.hirdetesek.map(async (a, i) => `<div class="item ad" draggable="true" data-i="${i}"><div><img src="${esc(await adThumb(a))}" alt=""><div class="muted">AD${i + 1}${a.pending ? ' · új (még nincs feltöltve)' : ''}</div></div>
   <div><div class="row" style="margin-top:0"><span class="handle" title="Húzd át">⠿</span><button data-act="ad-up" data-i="${i}">↑</button><button data-act="ad-down" data-i="${i}">↓</button><button class="danger" data-act="ad-del" data-i="${i}">Törlés</button></div>
@@ -270,7 +297,7 @@ async function loadStats() {
 V.beallitasok = () => {
   $('#main').innerHTML = `<h2>Beállítások</h2><div class="card"><h3>Közzététel – GitHub</h3><p class="muted">A közzétételhez a weboldal GitHub-tárházára van szükség (tulajdonos, tárház neve) és egy <b>fine-grained token</b> (csak erre a tárházra, „Contents: Read and write” jogosultsággal, legfeljebb 1 év lejárattal). A token <b>csak ezen az eszközön</b> tárolódik, a Firebase-be és a kódba nem kerül.</p>
   <div class="g2"><div><label>GitHub-felhasználó / szervezet</label><input id="s-owner" value="${esc(settings.owner)}"></div><div><label>Tárház (repository) neve</label><input id="s-repo" value="${esc(settings.repo)}"></div></div>
-  <label>Ág (branch)</label><input id="s-branch" value="${esc(settings.branch || 'main')}"><label>Token (ezen az eszközön tárolva)</label><input id="s-token" type="password" autocomplete="off" placeholder="${localStorage.getItem('gy_gh_token') ? '•••••••• (elmentve – írj be újat a cseréhez)' : 'github_pat_…'}">
+  <label>Ág (branch)</label><input id="s-branch" value="${esc(settings.branch || 'main')}"><label>Weboldal címe (nem kötelező – csak saját domainnél vagy szokatlan címnél; alapból a github.io cím)</label><input id="s-site" placeholder="https://11117.github.io/gyt-r.teszt/" value="${esc(settings.siteUrl || '')}"><label>Token (ezen az eszközön tárolva)</label><input id="s-token" type="password" autocomplete="off" placeholder="${localStorage.getItem('gy_gh_token') ? '•••••••• (elmentve – írj be újat a cseréhez)' : 'github_pat_…'}">
   <div class="row"><button class="primary" data-act="save-settings">Mentés</button><button data-act="test-gh">Kapcsolat próbája</button><button data-act="forget-token">Token törlése erről az eszközről</button></div><p id="gh-msg" class="muted"></p></div>`;
 };
 
@@ -347,7 +374,7 @@ document.addEventListener('click', async e => {
   if (t.dataset.tab) return go(t.dataset.tab);
   const a = t.dataset.act, id = t.dataset.id, k = t.dataset.k, i = +t.dataset.i;
   try {
-    if (a === 'publish') return publish(); if (a === 'download') return downloadFiles();
+    if (a === 'sync') return syncFromPublished(); if (a === 'publish') return publish(); if (a === 'download') return downloadFiles();
     if (a === 'save-contact') return saveContact();
     if (a === 'save-legal') return saveLegal(k); if (a === 'legal-today') { $('#l-date').value = huDate(); return; }
     if (a === 'new-recept') return receptForm(); if (a === 'edit-recept') return receptForm(id); if (a === 'save-recept') return saveRecept(id, !!t.dataset.new);
@@ -360,13 +387,15 @@ document.addEventListener('click', async e => {
     if (a === 'save-ads') { const bad = S.hirdetesek.find(x => x.href && !/^(https:\/\/|[A-Za-z0-9_\-./#]+$)/.test(x.href)); if (bad) return toast('A hivatkozás https:// kezdetű vagy saját oldal legyen.', true); await saveDoc('hirdetesek', { list: S.hirdetesek }); toast('Mentve (vázlat).'); pubState(); return; }
     if (a === 'save-stats') { const m = $('#st-mode').value; meta.stats = m === 'firestore' ? { mode: 'firestore', firebase: { projectId: cfg.projectId, apiKey: cfg.apiKey } } : { mode: 'apps-script' }; await saveDoc('meta', meta); toast('Mentve (vázlat).'); pubState(); return; }
     if (a === 'load-stats') return loadStats();
-    if (a === 'save-settings') { settings = { owner: $('#s-owner').value.trim(), repo: $('#s-repo').value.trim(), branch: $('#s-branch').value.trim() || 'main' }; const tk = $('#s-token').value.trim(); if (tk) localStorage.setItem('gy_gh_token', tk); await saveDoc('settings', settings); toast('Mentve.'); return go('beallitasok'); }
+    if (a === 'save-settings') { settings = { owner: $('#s-owner').value.trim(), repo: $('#s-repo').value.trim(), branch: $('#s-branch').value.trim() || 'main', siteUrl: $('#s-site').value.trim() }; const tk = $('#s-token').value.trim(); if (tk) localStorage.setItem('gy_gh_token', tk); await saveDoc('settings', settings); toast('Mentve.'); return go('beallitasok'); }
     if (a === 'forget-token') { localStorage.removeItem('gy_gh_token'); toast('Token törölve erről az eszközről.'); return go('beallitasok'); }
     if (a === 'test-gh') { const r = await gh(''); $('#gh-msg').textContent = 'Kapcsolat rendben: ' + r.full_name + (r.permissions && r.permissions.push ? ' (írási jog van)' : ' (FIGYELEM: nincs írási jog)'); return; }
   } catch (err) { fail(err); }
 });
 $('#btn-login').onclick = () => signInWithPopup(auth, new GoogleAuthProvider()).catch(e => { $('#login-msg').textContent = 'Belépési hiba: ' + (e.code || e.message); });
-$('#btn-out').onclick = () => signOut(auth);
+$('#btn-out').onclick = () => { $('#menu').hidden = true; signOut(auth); };
+$('#btn-prof').onclick = e => { e.stopPropagation(); const m = $('#menu'); m.hidden = !m.hidden; $('#btn-prof').setAttribute('aria-expanded', String(!m.hidden)); };
+document.addEventListener('click', e => { if (!e.target.closest('#prof')) $('#menu').hidden = true; });
 window.addEventListener('beforeunload', e => { if (user && isDirty() && false) e.preventDefault(); });
 
 /* ---------- indulás ---------- */
@@ -375,7 +404,11 @@ function start() {
   app = initializeApp(cfg); auth = getAuth(app); db = getFirestore(app);
   onAuthStateChanged(auth, async u => {
     user = u; $('#login').hidden = !!u; $('#app').hidden = !u; if (!u) return;
-    $('#who').textContent = u.displayName || '';
+    $('#who').textContent = u.displayName || u.email || '';
+    $('#mail').textContent = u.email || '';
+    const av = $('#av'); av.textContent = '';
+    if (u.photoURL && /^https:\/\//.test(u.photoURL)) { const im = new Image(); im.alt = ''; im.referrerPolicy = 'no-referrer'; im.src = u.photoURL; im.onerror = () => { av.textContent = (u.displayName || u.email || '?').trim()[0].toUpperCase(); }; av.appendChild(im); }
+    else av.textContent = (u.displayName || u.email || '?').trim()[0].toUpperCase();
     try { await loadAll(); go(tab); }
     catch (e) { $('#app').hidden = true; $('#login').hidden = false; $('#login-msg').textContent = e.code === 'permission-denied' ? 'Ehhez a fiókhoz nincs szerkesztési jogosultság.' : 'Hiba: ' + (e.message || e); await signOut(auth); }
   });
