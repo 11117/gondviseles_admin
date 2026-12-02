@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://api.github.com; frame-src https://*.firebaseapp.com https://accounts.google.com https://content.googleapis.com; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Admin – Gondviselés Gyógyszertár</title>
+<link rel="stylesheet" href="admin.css">
+</head>
+<body>
+<div id="login" class="center" hidden>
+  <div class="box"><h1>Admin felület</h1><p>Gondviselés Gyógyszertár weboldal – tartalomkezelés</p>
+  <button id="btn-login" class="primary">Belépés Google-fiókkal</button><p id="login-msg" class="muted"></p></div>
+</div>
+<div id="app" hidden>
+  <header><b>Admin</b><span id="pubstate" class="pill"></span><span class="grow"></span><span id="who" class="muted"></span><button id="btn-out">Kilépés</button></header>
+  <div class="layout"><nav id="tabs"></nav><main id="main"></main></div>
+</div>
+<div id="modal" hidden><div class="mbox"><p id="modal-text"></p><div class="row"><button id="modal-no">Mégse</button><button id="modal-yes" class="danger">Igen</button></div></div></div>
+<div id="toast" hidden></div>
+<script type="module" src="admin.js"></script>
+</body>
+</html>
