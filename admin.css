@@ -24,3 +24,4 @@ table.h td{padding:4px 6px}table.h input[type=time]{width:110px}
 #av{width:28px;height:28px;border-radius:50%;background:#2e7d32;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;overflow:hidden}#av img{width:100%;height:100%;object-fit:cover}
 #menu{position:absolute;right:0;top:calc(100% + 6px);background:#fff;color:#1b2b22;border:1px solid #dde5df;border-radius:12px;padding:10px;min-width:210px;box-shadow:0 8px 24px #0003;z-index:10}#menu button{width:100%;margin-top:8px;background:#fff;color:#1b2b22;border-color:#9db3a3}#menu[hidden]{display:none}
 @media(max-width:760px){#who{display:none}#btn-prof{padding:3px}}
+[hidden]{display:none!important}
