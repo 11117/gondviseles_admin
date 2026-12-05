@@ -166,6 +166,7 @@ function diff() {
   const ads = a => ({ f: a.pending ? '#új' : a.file, href: a.href || '', alt: a.alt || '', from: a.from || '', to: a.to || '', newTab: !!a.newTab });
   if (canon(S.hirdetesek.map(ads)) !== canon((P.hirdetesek || []).map(a => ads({ file: String(a.src || '').replace(/^hirdetesek\//, ''), ...a })))) add('hirdetesek', 'módosítva', 'Hirdetések (' + S.hirdetesek.length + ' db)');
   ld('szinezok', 'Színező', S.szinezok, P.szinezok || DEFAULT_COL, x => x.title, x => ({ id: x.id, title: x.title, pend: !!x.pend }));
+  { const pi = (P.szinezok || DEFAULT_COL).map(x => x.id).filter(i => S.szinezok.some(s => s.id === i)), ci = S.szinezok.map(x => x.id).filter(i => pi.includes(i)); if (canon(pi) !== canon(ci)) add('szinezok', 'módosítva', 'Színezők sorrendje / számozása'); }
   if (canon(S.szovegek || {}) !== canon(P.szovegek || {})) add('szovegek', 'módosítva', 'Főoldal szövegei');
   ld('velemenyek', 'Vélemény', S.velemenyek, P.velemenyek || DEFAULT_VEL, x => x.title || x.text, v => ({ text: v.title || v.text, stars: v.stars || 5, source: v.source || 'Google-értékelés' }));
   if (S.pwa.pending || !!S.pwa.custom !== !!(P.pwa && P.pwa.custom)) add('pwa', 'módosítva', 'Alkalmazás-ikon');
@@ -371,13 +372,70 @@ document.addEventListener('change', async e => {
     renderNewsForm(); } catch (err) { fail(err); }
 });
 
+const RULES_TXT = `rules_version = '2';
+// Ezt a szabályt a Firebase konzolban kell beilleszteni (Firestore Database → Szabályok). NE kerüljön a nyilvános tárházba kitöltve!
+// Cseréld ki az ADMIN_EMAIL_IDE sort a saját Google-fiókod e-mail-címére (több szerkesztő: vesszővel elválasztva).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAdmin() {
+      return request.auth != null
+          && request.auth.token.email_verified == true
+          && request.auth.token.email in ['__EMAIL__'];
+    }
+
+    // Vázlatok, beállítások: csak az admin olvashatja és írhatja. A látogatók semmit nem érnek el.
+    match /site/{docId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Előzmények (verziótörténet): csak az admin olvashatja és írhatja.
+    match /history/{docId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Statisztika (csak ha átváltasz Firestore-ra): a látogatói böngésző CSAK létrehozhat, olvasni/módosítani/törölni nem.
+    match /stat_events/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['v','oldal','esemeny','eszkoz','rendszer','megjelenites','nyelv','forras','domain','utm_source','utm_medium','utm_campaign','t','expireAt'])
+                    && request.resource.data.keys().hasAll(['oldal','esemeny','t','expireAt'])
+                    && request.resource.data.oldal is string && request.resource.data.oldal.size() < 80
+                    && request.resource.data.esemeny is string && request.resource.data.esemeny.size() < 40
+                    && request.resource.data.t is timestamp
+                    && request.resource.data.t > request.time - duration.value(2, 'h')
+                    && request.resource.data.t < request.time + duration.value(2, 'h')
+                    && request.resource.data.expireAt is timestamp;
+      allow read, delete: if isAdmin();
+      allow update: if false;
+    }
+
+    // Napi összesítők (a nyers mérési napló 90 nap után törlődik, az összesítők megmaradnak): csak az admin.
+    match /stat_daily/{day} {
+      allow read, write: if isAdmin();
+    }
+
+    match /{document=**} { allow read, write: if false; }
+  }
+}
+`;
+const rulesText = () => RULES_TXT.replace(/__EMAIL__/g, ((user && user.email) || 'ide-a-sajat-email-cimed@gmail.com').replace(/['\\]/g, ''));
+async function checkRules() {
+  const out = $('#rules-out'); out.innerHTML = '<p class="muted">Ellenőrzés…</p>'; const res = [];
+  for (const [c, n] of [['site', 'vázlatok'], ['history', 'előzmények'], ['stat_daily', 'napi statisztika-összesítők'], ['stat_events', 'statisztika (olvasás)']]) {
+    try { await getDocs(query(collection(db, c), limit(1))); res.push(`<div class="item"><span class="chg" style="background:#2e7d32;color:#fff">rendben</span><div class="t">${n} (<code>${c}</code>)</div></div>`); }
+    catch (e) { res.push(`<div class="item changed"><span class="chg">hiba</span><div class="t">${n} (<code>${c}</code>)<small>${esc(e.code || e.message)}</small></div></div>`); }
+  }
+  out.innerHTML = res.join('') + '<p class="muted">Ahol „hiba” áll, ott a Firestore-szabály nincs frissítve: másold be az alábbi szabályokat a Firebase konzolban (Firestore → Rules), majd Publish.</p>';
+}
 /* --- színezők --- */
-V.szinezok = () => listView('szinezo', 'Színezők', S.szinezok, 'színező', c => (c.pend ? 'új kép, még nincs feltöltve' : c.full), 'szinezok');
+V.szinezok = () => {
+  $('#main').innerHTML = `<h2>Színezők</h2>${chgBanner('szinezok')}<div class="row"><button class="primary" data-act="new-szinezo">+ Új színező</button></div><p class="muted">A sorszám a lista sorrendje, az oldalon is ez a számozás jelenik meg. Mozgatás a nyilakkal, vagy a szerkesztésnél a sorszám megadásával.</p><div id="list">${S.szinezok.map((c, i) => `<div class="item ${DF.items[c.id] ? 'changed' : ''}"><b style="min-width:2.4em">${i + 1}.</b><div class="t"><b>${esc(c.title)}</b>${chg(c.id)}<small>${c.pend ? 'új kép, még nincs feltöltve' : esc(c.full)}</small></div><button data-act="col-up" data-i="${i}" ${i ? '' : 'disabled'}>↑</button><button data-act="col-down" data-i="${i}" ${i < S.szinezok.length - 1 ? '' : 'disabled'}>↓</button><button data-act="edit-szinezo" data-id="${c.id}">Szerkesztés</button><button class="danger" data-act="del-szinezo" data-id="${c.id}">Törlés</button></div>`).join('')}</div>${DF.del.szinezok && DF.del.szinezok.length ? '<div class="chgbar"><b>Törölve, a közzétételig még látszik az élő oldalon:</b> ' + DF.del.szinezok.map(esc).join(', ') + '</div>' : ''}`;
+};
 function szinezoForm(id) {
   const c = S.szinezok.find(x => x.id === id) || { id: 's' + uid(), title: '', isNew: true };
   $('#main').innerHTML = `<h2>${c.isNew ? 'Új színező' : 'Színező szerkesztése'}</h2><div class="card"><label>Cím</label><input id="c-title" value="${esc(c.title)}">
   <label>${c.isNew ? 'Kép (fekete-fehér rajz, álló vagy fekvő; a rendszer méretezi)' : 'Új kép (nem kötelező – üresen az eddigi marad)'}</label><input type="file" id="c-file" accept="image/*">
   ${c.isNew ? '' : `<p><img src="${esc(c.pend ? '' : siteBase() + c.thumb)}" alt="" style="max-width:200px;border-radius:8px;border:1px solid #dde5df"></p>`}
+  <label>Sorszám (hányadik legyen a színezők között)</label><input type="number" id="c-pos" min="1" max="${S.szinezok.length + (c.isNew ? 1 : 0)}" value="${c.isNew ? S.szinezok.length + 1 : S.szinezok.findIndex(x => x.id === c.id) + 1}" style="max-width:120px">
   <div class="row"><button class="primary" data-act="save-szinezo" data-id="${c.id}" data-new="${c.isNew ? 1 : ''}">Mentés (vázlat)</button><button data-act="back">Mégse</button></div></div>`;
 }
 async function saveSzinezo(id, isNew) {
@@ -387,6 +445,7 @@ async function saveSzinezo(id, isNew) {
   try { if (f) { const img = await loadImg(f), sc = (m) => Math.min(1, m / Math.max(img.width, img.height)), cv = (m) => { const k = sc(m), cn = document.createElement('canvas'); cn.width = Math.round(img.width * k); cn.height = Math.round(img.height * k); const g = cn.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cn.width, cn.height); g.drawImage(img, 0, 0, cn.width, cn.height); return cn.toDataURL('image/jpeg', .88); };
       await idb.set('col:' + id + ':f', cv(1400)); await idb.set('col:' + id + ':t', cv(420)); c.pend = true; }
     if (isNew) S.szinezok.push(c); else S.szinezok[S.szinezok.findIndex(x => x.id === id)] = c;
+    { const pos = Math.max(1, Math.min(S.szinezok.length, parseInt($('#c-pos').value, 10) || S.szinezok.length)) - 1, cur = S.szinezok.findIndex(x => x.id === id); if (cur !== pos) { const [mv] = S.szinezok.splice(cur, 1); S.szinezok.splice(pos, 0, mv); } }
     await saveDoc('szinezok', { list: S.szinezok }); toast('Mentve (vázlat).'); go('szinezok'); } catch (e) { fail(e); }
 }
 
@@ -480,14 +539,16 @@ const incr = (o, k) => { k = String(k || '').replace(/[./]/g, '_') || '(nincs)';
 function addEv(r, x, h) { if (x.esemeny === 'pageview') { r.pv++; r.hours[h]++; incr(r.pages, x.oldal); if (x.forras) incr(r.forras, x.forras); if (x.utm_source) incr(r.utm, x.utm_source); incr(r.eszkoz, x.eszkoz); incr(r.rendszer, x.rendszer); incr(r.megj, x.megjelenites); } else incr(r.events, x.esemeny); }
 async function statsLoad() {
   const since = Timestamp.fromDate(new Date(Date.now() - 90 * 864e5));
-  const [ev, ro] = await Promise.all([getDocs(query(collection(db, 'stat_events'), where('t', '>=', since), orderBy('t', 'desc'), limit(20000))), getDocs(collection(db, 'stat_daily'))]);
-  const rolls = {}; ro.forEach(d => { try { rolls[d.id] = JSON.parse(d.data().json); } catch (e) {} });
+  const evP = getDocs(query(collection(db, 'stat_events'), where('t', '>=', since), orderBy('t', 'desc'), limit(20000)));
+  let ro = null, noDaily = false; try { ro = await getDocs(collection(db, 'stat_daily')); } catch (e) { noDaily = true; }
+  const ev = await evP;
+  const rolls = {}; if (ro) ro.forEach(d => { try { rolls[d.id] = JSON.parse(d.data().json); } catch (e) {} });
   const raw = {}; let n = 0; ev.forEach(d => { const x = d.data(), t = x.t.toDate(), day = ymd(t); (raw[day] = raw[day] || emptyRoll(day)); addEv(raw[day], x, t.getHours()); n++; });
   const today = ymd(new Date()), writes = [];
-  for (const [day, r] of Object.entries(raw)) if (day < today && (!rolls[day] || r.pv + sumObj(r.events) > rolls[day].pv + sumObj(rolls[day].events))) { rolls[day] = r; writes.push(setDoc(doc(db, 'stat_daily', day), { day, json: JSON.stringify(r), updatedAt: Timestamp.now() })); }
+  for (const [day, r] of Object.entries(raw)) if (!noDaily && day < today && (!rolls[day] || r.pv + sumObj(r.events) > rolls[day].pv + sumObj(rolls[day].events))) { rolls[day] = r; writes.push(setDoc(doc(db, 'stat_daily', day), { day, json: JSON.stringify(r), updatedAt: Timestamp.now() })); }
   if (raw[today]) rolls[today] = raw[today];
   await Promise.all(writes).catch(e => console.error(e));
-  return { days: rolls, n, today: raw[today] || emptyRoll(today), saved: writes.length };
+  return { days: rolls, n, today: raw[today] || emptyRoll(today), saved: writes.length, noDaily };
 }
 const PAL = ['#2e7d32', '#1976d2', '#f9a825', '#c62828', '#6a1b9a', '#00838f', '#ef6c00', '#5d4037', '#546e7a', '#9e9d24'];
 function barSvg(labels, vals) {
@@ -514,14 +575,14 @@ function renderStats() {
   const yl = [], yv = []; for (let i = 4; i >= 0; i--) { const y = String(now.getFullYear() - i); yl.push(y); yv.push(days.filter(r => r.day.startsWith(y)).reduce((a, r) => a + r.pv, 0)); }
   const from = per === 'all' ? '0000' : ago(+per), sel = days.filter(r => r.day >= from);
   const top = k => { const o = {}; sel.forEach(r => Object.entries(r[k] || {}).forEach(([a, b]) => o[a] = (o[a] || 0) + b)); return Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 10); };
-  out.innerHTML = `<p class="muted">Beolvasott nyers esemény: ${D.n} · napi összesítő: ${days.length} nap${D.saved ? ' · újonnan mentett összesítő: ' + D.saved : ''}. A mérés oldalmegtekintéseket és eseményeket számol, nem egyedi látogatókat.</p>
+  out.innerHTML = (D.noDaily ? '<div class="warn">A napi összesítők (<code>stat_daily</code>) nem érhetők el: a Firestore-szabály nincs frissítve (Beállítások → Firestore-szabályok). A havi és éves grafikon addig csak az utolsó 90 nap nyers adataiból készül, és összesítő nem mentődik.</div>' : '') + `<p class="muted">Beolvasott nyers esemény: ${D.n} · napi összesítő: ${days.length} nap${D.saved ? ' · újonnan mentett összesítő: ' + D.saved : ''}. A mérés oldalmegtekintéseket és eseményeket számol, nem egyedi látogatókat.</p>
   <div class="g2" style="margin-bottom:8px">${[['Ma', D.today.pv], ['Utolsó 7 nap', pvIn(d => d >= ago(6))], ['Utolsó 30 nap', pvIn(d => d >= ago(29))], ['Összes (mentett napok)', pvIn(() => true)]].map(([l, v]) => `<div class="item"><div class="t">${l}<small>oldalmegtekintés</small></div><b style="font-size:1.4rem">${v}</b></div>`).join('')}</div>`
     + timeBlock('1. Óránkénti oldalmegtekintés (mai nap)', hl, hours) + timeBlock('2. Napi oldalmegtekintés (utolsó 30 nap)', dl, dv) + timeBlock('3. Havi oldalmegtekintés (utolsó 12 hónap)', ml, mv) + timeBlock('4. Éves oldalmegtekintés', yl, yv)
     + listBlock('5. Legnépszerűbb oldalak', top('pages')) + pieBlock('6a. Forrás típusok', top('forras')) + listBlock('6b. UTM források', top('utm')) + pieBlock('7a. Eszköz típusa', top('eszkoz')) + pieBlock('7b. Rendszer', top('rendszer')) + pieBlock('8. Telepített app és böngésző', top('megj')) + listBlock('9. Események (pl. játékindítások)', top('events'));
 }
 async function runStats() {
   const out = $('#stout'); out.innerHTML = '<p class="muted">Betöltés…</p>';
-  try { STATD = await statsLoad(); renderStats(); } catch (e) { out.innerHTML = '<div class="warn">Nem sikerült: ' + esc(e.code || e.message) + '. Ellenőrizd, hogy a Firestore-szabályban szerepel a <code>stat_events</code> és <code>stat_daily</code> blokk, és hogy a mérés célja Firestore volt-e már bekapcsolva.</div>'; }
+  try { STATD = await statsLoad(); renderStats(); } catch (e) { out.innerHTML = '<div class="warn">Nem sikerült: ' + esc(e.code || e.message) + '. Nyisd meg a Beállítások fület, és kattints a „Szabályok ellenőrzése” gombra; a Firestore-szabályban szerepelnie kell a <code>stat_events</code> blokknak. Az adatok csak akkor érkeznek, ha a mérés célja Firestore vagy Mindkettő volt, közzé lett téve, és a látogató elfogadta a Statisztika sütit.</div>'; }
 }
 document.addEventListener('change', e => { if (e.target.id === 'st-per' && STATD) renderStats(); });
 
@@ -544,7 +605,10 @@ V.beallitasok = () => {
   <div class="card"><h3>Közzététel – GitHub</h3><p class="muted">A közzétételhez a weboldal GitHub-tárházára van szükség (tulajdonos, tárház neve) és egy <b>fine-grained token</b> (csak erre a tárházra, „Contents: Read and write” jogosultsággal, legfeljebb 1 év lejárattal). A token <b>csak ezen az eszközön</b> tárolódik, a Firebase-be és a kódba nem kerül.</p>
   <div class="g2"><div><label>GitHub-felhasználó / szervezet</label><input id="s-owner" value="${esc(settings.owner)}"></div><div><label>Tárház (repository) neve</label><input id="s-repo" value="${esc(settings.repo)}"></div></div>
   <label>Ág (branch)</label><input id="s-branch" value="${esc(settings.branch || 'main')}"><label>Weboldal címe (nem kötelező – csak saját domainnél vagy szokatlan címnél; alapból a github.io cím)</label><input id="s-site" placeholder="https://11117.github.io/gyt-r.teszt/" value="${esc(settings.siteUrl || '')}"><label>Token (ezen az eszközön tárolva)</label><input id="s-token" type="password" autocomplete="off" placeholder="${localStorage.getItem('gy_gh_token') ? '•••••••• (elmentve – írj be újat a cseréhez)' : 'github_pat_…'}">
-  <div class="row"><button class="primary" data-act="save-settings">Mentés</button><button data-act="test-gh">Kapcsolat próbája</button><button data-act="forget-token">Token törlése erről az eszközről</button></div><p id="gh-msg" class="muted"></p></div>`;
+  <div class="row"><button class="primary" data-act="save-settings">Mentés</button><button data-act="test-gh">Kapcsolat próbája</button><button data-act="forget-token">Token törlése erről az eszközről</button></div><p id="gh-msg" class="muted"></p></div>
+  <div class="card"><h3 style="margin-top:0">Firestore-szabályok (előzmények és statisztika működéséhez)</h3><p class="muted">Ha az Előzmények vagy a Statisztika nem tölt be, szinte biztosan a szabály hiányos. Az ellenőrzés megmutatja, mely részek érhetők el. A lenti szöveg már a te e-mail-címeddel van kitöltve, a Firebase konzolban cseréld rá a teljes szabályt (Firestore → Rules → Publish).</p>
+  <div class="row" style="margin-top:0"><button class="primary" data-act="rules-check">Szabályok ellenőrzése</button><button data-act="rules-copy">Szabályok másolása</button><a href="https://console.firebase.google.com/project/${esc(cfg.projectId)}/firestore/rules" target="_blank" rel="noopener noreferrer">Firebase konzol megnyitása</a></div><div id="rules-out"></div>
+  <details><summary>A szabályok szövege</summary><textarea readonly id="rules-text" style="min-height:300px;font-family:monospace;font-size:12px">${esc(rulesText())}</textarea></details></div>`;
 };
 
 /* ---------- előzmények (verziótörténet) ---------- */
@@ -565,7 +629,7 @@ async function showHist(s) {
   try { const items = await histList(s, 30);
     HIST = items.map(h => { let obj = {}; try { obj = JSON.parse(h.json); } catch (e) {} return { ...h, obj }; });
     box.innerHTML = HIST.length ? HIST.map((h, i) => `<div class="item"><div class="t"><b>${fmtMs(h.ms)}</b>${i === 0 ? ' <span class="chg" style="background:#2e7d32;color:#fff">legutóbbi</span>' : ''}<small>${esc(h.by)} ${esc(h.note)} · ${esc(briefOf(s, h.obj))}</small></div><button data-act="h-view" data-s="${s}" data-id="${h.id}">Megnézem</button><button data-act="h-restore" data-s="${s}" data-id="${h.id}">Visszaállítás</button></div>`).join('') : '<p class="muted">Még nincs mentett előzmény.</p>';
-  } catch (e) { box.innerHTML = '<div class="warn">Az előzmények nem olvashatók. Ellenőrizd, hogy a Firestore-szabályba be van-e másolva a <code>history</code> szakasz (lásd Beállítások fül). Hibakód: ' + esc(e.code || e.message) + '</div>'; }
+  } catch (e) { box.innerHTML = '<div class="warn">Az előzmények nem olvashatók. Nyisd meg a Beállítások fület, és kattints a „Szabályok ellenőrzése” gombra: a Firestore-szabályban szerepelnie kell a <code>history</code> blokknak. Hibakód: ' + esc(e.code || e.message) + '</div>'; }
 }
 async function applySection(k, o) {
   if (k === 'contact') S.contact = o; else if (k === 'impresszum' || k === 'adatkezeles') S[k] = o;
@@ -696,6 +760,9 @@ document.addEventListener('click', async e => {
   if (t.dataset.tab) return go(t.dataset.tab);
   const a = t.dataset.act, id = t.dataset.id, k = t.dataset.k, i = +t.dataset.i;
   try {
+    if (a === 'rules-check') return checkRules();
+    if (a === 'rules-copy') { await navigator.clipboard.writeText($('#rules-text').value); return toast('Szabályok a vágólapra másolva.'); }
+    if (a === 'col-up' || a === 'col-down') { move(S.szinezok, i, i + (a === 'col-up' ? -1 : 1)); await saveDoc('szinezok', { list: S.szinezok }); return go('szinezok'); }
     if (a === 'hist') return showHist(t.dataset.s);
     if (a === 'h-view') { const h = HIST.find(x => x.id === id); $('#hview').innerHTML = '<div class="card" style="margin-top:10px"><b>' + fmtMs(h.ms) + '</b>' + describeOf(t.dataset.s, h.obj) + '</div>'; return; }
     if (a === 'h-restore') return restoreSection(t.dataset.s, id);
