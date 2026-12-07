@@ -58,12 +58,13 @@ const sectionObj = k => ({ contact: S.contact, impresszum: S.impresszum, adatkez
 const baseJson = {}, lastHist = {}; let histOK = true, HIST = [];
 const fmtMs = ms => new Date(ms).toLocaleString('hu-HU');
 async function histList(section, n) {
-  const pre = section + '__';
-  const snap = await getDocs(query(collection(db, 'history'), where(documentId(), '>=', pre), where(documentId(), '<=', pre + '\uf8ff'), orderBy(documentId(), 'desc'), limit(n)));
-  const out = []; snap.forEach(d => { const x = d.data(); out.push({ id: d.id, ms: parseInt(d.id.split('__')[1], 10) || 0, by: x.by || '', note: x.note || '', json: x.json }); }); return out;
+  // egyenlőség-szűrő (nincs szükség összetett indexre); az azonosító fordított időbélyeg, így a legújabb áll elöl
+  const snap = await getDocs(query(collection(db, 'history'), where('section', '==', section), limit(n)));
+  const out = []; snap.forEach(d => { const x = d.data(), id = d.id, ms = /^0\d{13}-/.test(id) ? 9999999999999 - parseInt(id.slice(1, 14), 10) : (parseInt(id.split('__')[1], 10) || 0); out.push({ id, ms, by: x.by || '', note: x.note || '', json: x.json }); });
+  return out.sort((p, q) => q.ms - p.ms);
 }
 async function histPut(section, json, note) {
-  await setDoc(doc(db, 'history', section + '__' + String(Date.now()).padStart(13, '0') + '-' + uid().slice(0, 3)), { section, json, by: (user && user.email) || '', note: note || '', at: Timestamp.now() });
+  await setDoc(doc(db, 'history', '0' + String(9999999999999 - Date.now()).padStart(13, '0') + '-' + uid().slice(0, 4)), { section, json, by: (user && user.email) || '', note: note || '', at: Timestamp.now() });
   lastHist[section] = json;
 }
 async function histAdd(section, obj) {
@@ -539,7 +540,8 @@ const incr = (o, k) => { k = String(k || '').replace(/[./]/g, '_') || '(nincs)';
 function addEv(r, x, h) { if (x.esemeny === 'pageview') { r.pv++; r.hours[h]++; incr(r.pages, x.oldal); if (x.forras) incr(r.forras, x.forras); if (x.utm_source) incr(r.utm, x.utm_source); incr(r.eszkoz, x.eszkoz); incr(r.rendszer, x.rendszer); incr(r.megj, x.megjelenites); } else incr(r.events, x.esemeny); }
 async function statsLoad() {
   const since = Timestamp.fromDate(new Date(Date.now() - 90 * 864e5));
-  const evP = getDocs(query(collection(db, 'stat_events'), where('t', '>=', since), orderBy('t', 'desc'), limit(20000)));
+  const qEv = async () => { try { return await getDocs(query(collection(db, 'stat_events'), where('t', '>=', since), orderBy('t'), limit(10000))); } catch (e1) { return await getDocs(query(collection(db, 'stat_events'), orderBy('t', 'desc'), limit(5000))); } };
+  const evP = qEv();
   let ro = null, noDaily = false; try { ro = await getDocs(collection(db, 'stat_daily')); } catch (e) { noDaily = true; }
   const ev = await evP;
   const rolls = {}; if (ro) ro.forEach(d => { try { rolls[d.id] = JSON.parse(d.data().json); } catch (e) {} });
@@ -582,7 +584,7 @@ function renderStats() {
 }
 async function runStats() {
   const out = $('#stout'); out.innerHTML = '<p class="muted">Betöltés…</p>';
-  try { STATD = await statsLoad(); renderStats(); } catch (e) { out.innerHTML = '<div class="warn">Nem sikerült: ' + esc(e.code || e.message) + '. Nyisd meg a Beállítások fület, és kattints a „Szabályok ellenőrzése” gombra; a Firestore-szabályban szerepelnie kell a <code>stat_events</code> blokknak. Az adatok csak akkor érkeznek, ha a mérés célja Firestore vagy Mindkettő volt, közzé lett téve, és a látogató elfogadta a Statisztika sütit.</div>'; }
+  try { STATD = await statsLoad(); renderStats(); } catch (e) { out.innerHTML = '<div class="warn">Nem sikerült: ' + esc((e.code || '') + ' – ' + (e.message || '')).slice(0, 400) + '. Nyisd meg a Beállítások fület, és kattints a „Szabályok ellenőrzése” gombra; a Firestore-szabályban szerepelnie kell a <code>stat_events</code> blokknak. Az adatok csak akkor érkeznek, ha a mérés célja Firestore vagy Mindkettő volt, közzé lett téve, és a látogató elfogadta a Statisztika sütit.</div>'; }
 }
 document.addEventListener('change', e => { if (e.target.id === 'st-per' && STATD) renderStats(); });
 
@@ -629,7 +631,7 @@ async function showHist(s) {
   try { const items = await histList(s, 30);
     HIST = items.map(h => { let obj = {}; try { obj = JSON.parse(h.json); } catch (e) {} return { ...h, obj }; });
     box.innerHTML = HIST.length ? HIST.map((h, i) => `<div class="item"><div class="t"><b>${fmtMs(h.ms)}</b>${i === 0 ? ' <span class="chg" style="background:#2e7d32;color:#fff">legutóbbi</span>' : ''}<small>${esc(h.by)} ${esc(h.note)} · ${esc(briefOf(s, h.obj))}</small></div><button data-act="h-view" data-s="${s}" data-id="${h.id}">Megnézem</button><button data-act="h-restore" data-s="${s}" data-id="${h.id}">Visszaállítás</button></div>`).join('') : '<p class="muted">Még nincs mentett előzmény.</p>';
-  } catch (e) { box.innerHTML = '<div class="warn">Az előzmények nem olvashatók. Nyisd meg a Beállítások fület, és kattints a „Szabályok ellenőrzése” gombra: a Firestore-szabályban szerepelnie kell a <code>history</code> blokknak. Hibakód: ' + esc(e.code || e.message) + '</div>'; }
+  } catch (e) { box.innerHTML = '<div class="warn">Az előzmények nem olvashatók. Nyisd meg a Beállítások fület, és kattints a „Szabályok ellenőrzése” gombra: a Firestore-szabályban szerepelnie kell a <code>history</code> blokknak. Hibakód: ' + esc((e.code || '') + ' – ' + (e.message || '')).slice(0, 400) + '</div>'; }
 }
 async function applySection(k, o) {
   if (k === 'contact') S.contact = o; else if (k === 'impresszum' || k === 'adatkezeles') S[k] = o;
