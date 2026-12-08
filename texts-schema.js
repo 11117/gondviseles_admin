@@ -1,4 +1,4 @@
-/* A weboldal szerkeszthető szövegeinek alapértékei (a weboldal kódjából kinyerve). */
+/* A weboldal szerkeszthető szövegeinek és kártyáinak alapértékei (a weboldal kódjából kinyerve). */
 export const TEXTS = [
  {
   "key": "hero.cim",
@@ -190,34 +190,6 @@ export const TEXTS = [
   "ml": 0
  },
  {
-  "key": "web.panasz.cim",
-  "group": "Aloldal: Web gyógyszerész",
-  "label": "„Gyakori panaszok” blokk címe",
-  "def": "Gyakori panaszok – tájékoztató",
-  "ml": 0
- },
- {
-  "key": "web.panasz.leiras",
-  "group": "Aloldal: Web gyógyszerész",
-  "label": "„Gyakori panaszok” blokk leírása",
-  "def": "Panaszai alapján kereshet gyógyhatású készítmény-kategóriákra. Tájékoztató jellegű, nem helyettesíti az orvosi diagnózist.",
-  "ml": 1
- },
- {
-  "key": "web.eeszt.cim",
-  "group": "Aloldal: Web gyógyszerész",
-  "label": "„EESZT, Dokumentumtár” blokk címe",
-  "def": "EESZT, Dokumentumtár és hasznos linkek",
-  "ml": 0
- },
- {
-  "key": "web.eeszt.leiras",
-  "group": "Aloldal: Web gyógyszerész",
-  "label": "„EESZT, Dokumentumtár” blokk leírása",
-  "def": "Az EESZT online felülete, letölthető dokumentumok és hasznos tudnivalók a gyógyszertári ügyintézéshez.",
-  "ml": 1
- },
- {
   "key": "dok.venyes",
   "group": "Aloldal: Dokumentumtár",
   "label": "Bevezető mondat",
@@ -262,3 +234,5 @@ export const TEXTS = [
 ];
 export const DEFAULT_VEL = [{"text": "Udvarias kiszolgálás!", "stars": 5, "source": "Google-értékelés"}, {"text": "Mindég udvariasak, segítőkészek!", "stars": 5, "source": "Google-értékelés"}, {"text": "Segítőkész szakemberek!", "stars": 5, "source": "Google-értékelés"}];
 export const DEFAULT_COL = [{"id": "1", "title": "Gyógyszertári laboratórium", "full": "szinezok/1.jpg", "thumb": "szinezok/1-t.jpg"}, {"id": "2", "title": "A gyógyszertár pultjánál", "full": "szinezok/2.jpg", "thumb": "szinezok/2-t.jpg"}, {"id": "3", "title": "Patikai kincsestár", "full": "szinezok/3.jpg", "thumb": "szinezok/3-t.jpg"}, {"id": "4", "title": "Gyógynövénykert", "full": "szinezok/4.jpg", "thumb": "szinezok/4-t.jpg"}, {"id": "5", "title": "Gyógyszeres kupac", "full": "szinezok/5.jpg", "thumb": "szinezok/5-t.jpg"}, {"id": "6", "title": "Elsősegély a gyógyszertárban", "full": "szinezok/6.jpg", "thumb": "szinezok/6-t.jpg"}, {"id": "7", "title": "Orvosos játék", "full": "szinezok/7.jpg", "thumb": "szinezok/7-t.jpg"}, {"id": "8", "title": "Levendulacsokor", "full": "szinezok/8.jpg", "thumb": "szinezok/8-t.jpg"}, {"id": "9", "title": "Vitamindús gyümölcsök", "full": "szinezok/9.jpg", "thumb": "szinezok/9-t.jpg"}, {"id": "10", "title": "A gyógyszerészet jelképe", "full": "szinezok/10.jpg", "thumb": "szinezok/10-t.jpg"}, {"id": "11", "title": "Elsősegélydoboz", "full": "szinezok/11.jpg", "thumb": "szinezok/11-t.jpg"}, {"id": "12", "title": "Kerékpáros kirándulás", "full": "szinezok/12.jpg", "thumb": "szinezok/12-t.jpg"}, {"id": "13", "title": "Esti olvasás", "full": "szinezok/13.jpg", "thumb": "szinezok/13-t.jpg"}, {"id": "14", "title": "Margarétacsokor", "full": "szinezok/14.jpg", "thumb": "szinezok/14-t.jpg"}, {"id": "15", "title": "Patikánk utcafrontja", "full": "szinezok/15.jpg", "thumb": "szinezok/15-t.jpg"}, {"id": "16", "title": "Repülő gyógyszerészjelvény", "full": "szinezok/16.jpg", "thumb": "szinezok/16-t.jpg"}, {"id": "17", "title": "Gőzölgő gyógytea", "full": "szinezok/17.jpg", "thumb": "szinezok/17-t.jpg"}, {"id": "18", "title": "Úton a mentő", "full": "szinezok/18.jpg", "thumb": "szinezok/18-t.jpg"}, {"id": "19", "title": "Erdei tündér", "full": "szinezok/19.jpg", "thumb": "szinezok/19-t.jpg"}, {"id": "20", "title": "Gyógyvizes forrás", "full": "szinezok/20.jpg", "thumb": "szinezok/20-t.jpg"}, {"id": "21", "title": "Forrásvidék", "full": "szinezok/21.jpg", "thumb": "szinezok/21-t.jpg"}, {"id": "22", "title": "Kézmosás", "full": "szinezok/22.jpg", "thumb": "szinezok/22-t.jpg"}, {"id": "23", "title": "Fogmosás", "full": "szinezok/23.jpg", "thumb": "szinezok/23-t.jpg"}];
+export const DEFAULT_CARDS = {"jatekok": [{"id": "egeszsegugyi-kviz", "title": "Egészségügyi kvíz", "desc": "90 másodperc, véletlenszerű kérdések és azonnali összegzés. Vajon mennyi helyes választ érsz el?", "cta": "Játék indítása", "fixedCta": false}, {"id": "gyogynoveny-teszt", "title": "Gyógynövény-párosító", "desc": "Párosítsd össze a gyógynövényeket a hagyományos felhasználásukkal — hat feladvány minden körben.", "cta": "Teszt indítása", "fixedCta": false}, {"id": "napi-kihivas", "title": "Napi kihívás", "desc": "Pörgesd meg a tárcsát egy egyszerű, egészséges napi szokásért. Melyik kihívást vállalod ma?", "cta": "", "fixedCta": true}, {"id": "gyogyszer-labirintus", "title": "Gyógyszer-labirintus", "desc": "Vezesd a gyógyszerészt a patika alaprajzú labirintusban, gyűjtsd a pirulákat, és kerüld a kórokozókat!", "cta": "Játék indítása", "fixedCta": false}, {"id": "szinezok", "title": "Színezők – gyerekeknek", "desc": "Egészséges életmódhoz, gyógynövényekhez és a gyógyszertárhoz kapcsolódó, ingyenesen letölthető színezők a legkisebbeknek.", "cta": "Színezők megnyitása", "fixedCta": false}], "web": [{"id": "tunetek-kereso", "title": "Gyakori panaszok – tájékoztató", "desc": "Panaszai alapján kereshet gyógyhatású készítmény-kategóriákra. Tájékoztató jellegű, nem helyettesíti az orvosi diagnózist.", "cta": "Kereső megnyitása", "fixedCta": false}, {"id": "dokumentumtar", "title": "EESZT, Dokumentumtár és hasznos linkek", "desc": "Az EESZT online felülete, letölthető dokumentumok és hasznos tudnivalók a gyógyszertári ügyintézéshez.", "cta": "Megnyitás", "fixedCta": false}, {"id": "blog-tortenelem", "title": "Gyógyszertári Blog & Történelmünk", "desc": "Ismerje meg a Gondviselés Gyógyszertár történetét alapításától napjainkig.", "cta": "Megnyitás", "fixedCta": false}, {"id": "receptek", "title": "Diétás és egészséges RECEPTEK", "desc": "Receptgyűjtemény egészséges levesekkel, főételekkel, italokkal és desszertekkel!", "cta": "Megnyitás", "fixedCta": false}]};
+export const DEFAULT_DOC = [{"id": "card-naplo", "kind": "builtin", "title": "Gyógyszerelési napló", "desc": "Nyomtatható napló, amelyben nyomon követheti a rendszeresen szedett készítményeit, azok adagolását és a szedés időpontját. Segít abban, hogy Ön és kezelőorvosa is pontos képet kapjon a gyógyszereléséről."}, {"id": "card-vercukor", "kind": "builtin", "title": "Vércukorszint mérési napló", "desc": "Nyomtatható, A4-es napló a rendszeres vércukorszint-mérések rögzítésére. Vigye magával az orvosi ellenőrzésekre, hogy pontos képet kapjon kezelőorvosa az értékek alakulásáról."}, {"id": "card-vernyomas", "kind": "builtin", "title": "Vérnyomás napló", "desc": "Nyomtatható, A4-es napló a rendszeres vérnyomásmérések rögzítésére, dátummal és a mérés időpontjával, hogy kezelőorvosa pontos képet kapjon az értékek alakulásáról."}, {"id": "card-mit-hozzak", "kind": "mit", "title": "Mit hozzak magammal a gyógyszertárba?", "intro": "Vényköteles készítmény kiváltásához az alábbiakra lesz szüksége:", "items": ["Saját TAJ-kártya (társadalombiztosítási azonosító jel)", "A kiváltó személy saját személyazonosító igazolványa (személyi igazolvány, jogosítvány vagy útlevél)", "Ha más helyett vált ki, érdemes tisztában lenni azzal, kinek a részére történik a kiváltás (a beteg TAJ száma szükséges)", "Papíralapú recept esetén maga a recept", "Rendszeresen szedett készítmények listája, ha van ilyen (segíti a gyógyszerészi tanácsadást)"]}, {"id": "card-idkartya", "kind": "builtin", "title": "Igazolvány méretű, nyomtatható kártya", "desc": "Tárcában tartható kis kártya a TAJ szám és a rendszeresen szedett gyógyszerek rögzítésére, valamint a gyógyszertári ügyintézéshez szükséges teendők emlékeztetőjével."}];
