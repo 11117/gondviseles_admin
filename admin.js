@@ -5,7 +5,7 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/fireba
 import { getAuth, onAuthStateChanged, signInWithPopup, GoogleAuthProvider, signOut } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import { getFirestore, doc, getDocs, setDoc, collection, query, where, orderBy, limit, documentId, Timestamp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import cfg from './firebase-config.js';
-import { TEXTS, DEFAULT_VEL, DEFAULT_COL, DEFAULT_CARDS, DEFAULT_DOC, DOC_FILE_DEFAULTS } from './texts-schema.js';
+import { TEXTS, DEFAULT_VEL, DEFAULT_COL, DEFAULT_CARDS, DEFAULT_DOC, DOC_FILE_DEFAULTS, DEFAULT_FILES } from './texts-schema.js';
 const MANIFEST = {"id": "./", "name": "Gyógyszertáram – Gondviselés Gyógyszertár", "short_name": "Gyógyszertáram", "description": "Gondviselés Gyógyszertár – nyitvatartás, akciók, receptek és tünetkereső egy helyen.", "display": "standalone", "start_url": "./", "scope": "./", "lang": "hu", "dir": "ltr", "theme_color": "#1a1a1a", "background_color": "#ffffff", "categories": ["health", "medical"], "prefer_related_applications": false, "icons": [{"src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"}, {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}, {"src": "icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}]};
 const manifestFor = (set, rev) => ({ ...MANIFEST, icons: set ? [['192', '192', 'any'], ['512', '512', 'any'], ['512', '512-maskable', 'maskable']].map(([s, f, p]) => ({ src: 'ikon/' + set + '-' + f + '.png?v=' + rev, sizes: s + 'x' + s, type: 'image/png', purpose: p })) : MANIFEST.icons });
 
@@ -58,13 +58,16 @@ const sectionObj = k => ({ contact: S.contact, impresszum: S.impresszum, adatkez
 const baseJson = {}, lastHist = {}; let histOK = true, HIST = [];
 const fmtMs = ms => new Date(ms).toLocaleString('hu-HU');
 async function histList(section, n) {
-  // egyenlőség-szűrő (nincs szükség összetett indexre); az azonosító fordított időbélyeg, így a legújabb áll elöl
-  const snap = await getDocs(query(collection(db, 'history'), where('section', '==', section), limit(n)));
-  const out = []; snap.forEach(d => { const x = d.data(), id = d.id, ms = /^0\d{13}-/.test(id) ? 9999999999999 - parseInt(id.slice(1, 14), 10) : (parseInt(id.split('__')[1], 10) || 0); out.push({ id, ms, by: x.by || '', note: x.note || '', json: x.json }); });
-  return out.sort((p, q) => q.ms - p.ms);
+  // Az előzmények a már engedélyezett „site” gyűjteményben vannak (azonosító: ~h~<szakasz>~<fordított időbélyeg>), így külön Firestore-szabály nem kell.
+  const pre = '~h~' + section + '~', out = [];
+  const snap = await getDocs(query(collection(db, 'site'), where(documentId(), '>=', pre), where(documentId(), '<', pre + '\uf8ff'), limit(n)));
+  snap.forEach(d => { const x = d.data(), id = d.id; out.push({ id, ms: 9999999999999 - (parseInt(id.slice(pre.length, pre.length + 13), 10) || 0), by: x.by || '', note: x.note || '', json: x.json }); });
+  try { const old = await getDocs(query(collection(db, 'history'), where('section', '==', section), limit(n)));    // a régi (history) gyűjtemény, ha olvasható
+    old.forEach(d => { const x = d.data(), id = d.id; out.push({ id, ms: /^0\d{13}-/.test(id) ? 9999999999999 - parseInt(id.slice(1, 14), 10) : (parseInt(id.split('__')[1], 10) || 0), by: x.by || '', note: x.note || '', json: x.json }); }); } catch (e) {}
+  return out.sort((p, q) => q.ms - p.ms).slice(0, n);
 }
 async function histPut(section, json, note) {
-  await setDoc(doc(db, 'history', '0' + String(9999999999999 - Date.now()).padStart(13, '0') + '-' + uid().slice(0, 4)), { section, json, by: (user && user.email) || '', note: note || '', at: Timestamp.now() });
+  await setDoc(doc(db, 'site', '~h~' + section + '~' + String(9999999999999 - Date.now()).padStart(13, '0') + '-' + uid().slice(0, 4)), { section, json, by: (user && user.email) || '', note: note || '', at: Timestamp.now() });
   lastHist[section] = json;
 }
 async function histAdd(section, obj) {
@@ -75,7 +78,7 @@ async function histAdd(section, obj) {
 }
 async function saveDoc(id, obj) {
   await setDoc(doc(db, 'site', id), { json: JSON.stringify(obj), updatedAt: Timestamp.now() });
-  if (HK.includes(id) && histOK) { try { await histAdd(id, obj); } catch (e) { histOK = false; console.error(e); toast('A mentés sikerült, de az előzmények nem menthetők: frissítsd a Firestore-szabályt (Beállítások fül).', true); } }
+  if (HK.includes(id) && histOK) { try { await histAdd(id, obj); } catch (e) { histOK = false; console.error(e); toast('A mentés sikerült, de az előzmény nem menthető: ' + (e.code || e.message || ''), true); } }
 }
 const siteBase = () => {          // innen olvassa az admin a közzétett oldal tartalmát és képeit
   const u = (settings.siteUrl || '').trim(); if (/^https:\/\//.test(u)) return u.replace(/\/*$/, '/');
@@ -106,7 +109,7 @@ function fromPub(P) {
   };
 }
 async function loadAll() {
-  const snap = await getDocs(collection(db, 'site')); const m = {};
+  const snap = await getDocs(query(collection(db, 'site'), where(documentId(), '<', '~'))); const m = {};
   snap.forEach(d => { try { m[d.id] = JSON.parse(d.data().json); } catch (e) {} });
   settings = m.settings || { owner: '', repo: '', branch: 'main' };
   published = await fetchPublished();
@@ -116,17 +119,29 @@ async function loadAll() {
   S.receptek.forEach(r => r.id = r.id || uid()); S.blog.forEach(b => b.id = b.id || uid()); S.hirek.forEach(h => h.id = h.id || uid());
   meta = m.meta || { cookieVersion: (P.cookieVersion || 1), stats: P.stats || { mode: 'apps-script' }, publishedHash: '' };
   HK.forEach(k => baseJson[k] = JSON.stringify(sectionObj(k)));
+  // automatikus szinkron az élő oldallal
+  syncState = '';
+  if (published) { const live = published.rev || 0, mine = meta.publishedRev || 0;
+    if (!mine) meta.publishedRev = live;
+    else if (live > mine) { if (meta.publishedHash && draftHash() === meta.publishedHash) { try { await adoptPublished(published); toast('Az élő oldal újabb tartalmát automatikusan átvettem.'); } catch (e) { syncState = 'newer'; } } else syncState = 'newer'; }
+    else if (live < mine) syncState = 'older'; }
 }
+const syncBanner = () => !syncState ? '' : syncState === 'older'
+  ? '<div class="warn" style="margin-bottom:12px"><b>Az élő oldal régebbi tartalmat mutat, mint az utolsó közzétételed</b> (pl. új fájlok feltöltése felülírta a tartalmat). A vázlataid megvannak: <button class="primary" data-act="publish">Újraközzététel a vázlatból</button> <button data-act="sync">Átvétel az élő oldalról</button></div>'
+  : '<div class="warn" style="margin-bottom:12px"><b>Az élő oldalon újabb tartalom van, mint amit az admin ismer</b> (más eszközről vagy kézzel módosították), és nálad is vannak nem közzétett módosítások. <button data-act="sync">Átvétel az élő oldalról</button> <button class="primary" data-act="publish">Közzététel a vázlatból</button></div>';
+let syncState = '';
 async function syncFromPublished() {
   if (!await confirmBox('Felülírod a vázlatokat (kapcsolat, impresszum, adatkezelés, receptek, blog, hirdetések) a jelenleg közzétett oldal tartalmával? A még nem közzétett módosításaid elvesznek.', 'Igen, szinkronizálás')) return;
   const P = await fetchPublished();
   if (!P) return toast('A közzétett tartalom (content/site.js) nem érhető el. Ellenőrizd a Beállításokban a tárház nevét / a weboldal címét.', true);
+  await adoptPublished(P); toast('Szinkronizálva a közzétett oldallal.'); go('attekintes');
+}
+async function adoptPublished(P) {
   published = P; Object.assign(S, fromPub(P));
   meta.cookieVersion = P.cookieVersion || 1; meta.stats = P.stats || { mode: 'apps-script' };
   for (const a of S.hirdetesek) await idb.del('ad:' + a.id);
-  meta.publishedHash = draftHash();
+  meta.publishedHash = draftHash(); meta.publishedRev = P.rev || 0; syncState = '';
   await Promise.all([saveDoc('contact', S.contact), saveDoc('impresszum', S.impresszum), saveDoc('adatkezeles', S.adatkezeles), saveDoc('receptek', { list: S.receptek }), saveDoc('blog', { list: S.blog }), saveDoc('hirek', { list: S.hirek }), saveDoc('szovegek', { map: S.szovegek }), saveDoc('szinezok', { list: S.szinezok }), saveDoc('rendkivuli', { list: S.rendkivuli }), saveDoc('kartyak', S.kartyak), saveDoc('dokumentumtar', { list: S.dokumentumtar, v: 2 }), saveDoc('velemenyek', { list: S.velemenyek }), saveDoc('hirdetesek', { list: S.hirdetesek }), saveDoc('meta', meta)]);
-  toast('Szinkronizálva a közzétett oldallal.'); go('attekintes');
 }
 
 /* ---------- a közzétett tartalom összeállítása ---------- */
@@ -260,7 +275,7 @@ const V = {};
 async function go(t) { tab = t; DF = diff(); renderTabs(); $('#main').innerHTML = ''; await V[t](); if (HTABS[t] && tab === t) $('#main').insertAdjacentHTML('beforeend', histBox(HTABS[t])); pubState(); window.scrollTo(0, 0); }
 
 V.attekintes = () => {
-  $('#main').innerHTML = `<h2>Áttekintés és közzététel</h2>${published ? '' : `<div class="warn" style="margin-bottom:12px"><b>A közzétett tartalom nem érhető el.</b> Az admin ezt a címet próbálta megnyitni: <code>${esc(siteBase())}content/site.js</code>. Nyisd meg ezt a címet külön lapon: ha 404-et kapsz, a weboldal fájljai (a content mappa) még nincsenek feltöltve a tárházba, vagy a GitHub Pages nincs bekapcsolva. Ellenőrizd a Beállításokban a tárház nevét is.</div>`}<div class="card"><p>A módosítások először <b>vázlatként</b> mentődnek (Firebase). A weboldalon csak a <b>Közzététel</b> után jelennek meg: ilyenkor a rendszer egyetlen mentéssel feltölti a tartalmat és a képeket a weboldal tárhelyére (GitHub). Az oldalon a változás kb. 1–2 perc múlva látszik.</p>
+  $('#main').innerHTML = `<h2>Áttekintés és közzététel</h2>${syncBanner()}${published ? '' : `<div class="warn" style="margin-bottom:12px"><b>A közzétett tartalom nem érhető el.</b> Az admin ezt a címet próbálta megnyitni: <code>${esc(siteBase())}content/site.js</code>. Nyisd meg ezt a címet külön lapon: ha 404-et kapsz, a weboldal fájljai (a content mappa) még nincsenek feltöltve a tárházba, vagy a GitHub Pages nincs bekapcsolva. Ellenőrizd a Beállításokban a tárház nevét is.</div>`}<div class="card"><p>A módosítások először <b>vázlatként</b> mentődnek (Firebase). A weboldalon csak a <b>Közzététel</b> után jelennek meg: ilyenkor a rendszer egyetlen mentéssel feltölti a tartalmat és a képeket a weboldal tárhelyére (GitHub). Az oldalon a változás kb. 1–2 perc múlva látszik.</p>
   <p class="muted">Süti-tájékoztató verziószáma jelenleg: <b>${meta.cookieVersion}</b>. Hirdetések: <b>${S.hirdetesek.length}</b>, receptek: <b>${S.receptek.length}</b>, blogbejegyzések: <b>${S.blog.length}</b>.</p>
   ${DF.list.length ? `<h3>Nem közzétett változások (${DF.list.length})</h3>${DF.list.map(c => `<div class="item changed"><span class="chg">${c.kind}</span><div class="t">${esc(c.label)}</div><button data-tab="${c.tab}">Megnyitás</button></div>`).join('')}` : '<p class="muted">Nincs közzétételre váró változás.</p>'}
   <div class="row"><button class="primary" data-act="publish">Közzététel a weboldalra</button><button data-act="download">Fájlok letöltése (kézi feltöltéshez)</button><button data-act="sync">Szinkronizálás a közzétett oldalról</button></div><p id="pubmsg" class="muted" style="${lastPubWarn ? 'color:#9a4b00;font-weight:600' : ''}">${esc(lastPubWarn)}</p></div>
@@ -523,7 +538,7 @@ async function kartyaIconSrc(c) { if (!c.icon) return ''; if (c.iconPend) return
 const saveK = async () => { await saveDoc('kartyak', S.kartyak); go('kartyak'); };
 V.kartyak = async () => {
   const rows = async g => (await Promise.all(S.kartyak[g].map(async (c, i) => { const src = await kartyaIconSrc(c), n = S.kartyak[g].length;
-    return `<div class="item" style="${c.hidden ? 'opacity:.6' : ''}"><b style="min-width:2em">${i + 1}.</b>${src ? `<img src="${esc(src)}" alt="" style="width:40px;height:40px;object-fit:contain;border-radius:8px;background:#e5eae6">` : ''}<div class="t"><b>${esc(c.title)}</b><small>${c.custom ? 'saját kártya' : 'beépített kártya'}${c.hidden ? ' · <b>elrejtve az oldalon</b>' : ''}${c.iconPend ? ' · új ikon, még nincs feltöltve' : ''}${c.file ? ' · fájl: ' + esc(c.file) + (c.filePend ? ' (még nincs feltöltve)' : '') : ''}</small></div><button data-act="k-up" data-g="${g}" data-i="${i}" ${i ? '' : 'disabled'}>↑</button><button data-act="k-down" data-g="${g}" data-i="${i}" ${i < n - 1 ? '' : 'disabled'}>↓</button><button data-act="k-edit" data-g="${g}" data-id="${esc(c.id)}">Szerkesztés</button><button data-act="k-hide" data-g="${g}" data-id="${esc(c.id)}">${c.hidden ? 'Megjelenítés' : 'Elrejtés'}</button><button class="danger" data-act="k-del" data-g="${g}" data-id="${esc(c.id)}">Törlés</button></div>`; }))).join('');
+    return `<div class="item" style="${c.hidden ? 'opacity:.6' : ''}"><b style="min-width:2em">${i + 1}.</b>${src ? `<img src="${esc(src)}" alt="" style="width:40px;height:40px;object-fit:contain;border-radius:8px;background:#e5eae6">` : ''}<div class="t"><b>${esc(c.title)}</b><small>${c.custom && !c.dflt ? 'saját kártya' : 'beépített kártya'}${c.hidden ? ' · <b>elrejtve az oldalon</b>' : ''}${c.iconPend ? ' · új ikon, még nincs feltöltve' : ''}${c.file ? ' · fájl: ' + esc(c.file) + (c.filePend ? ' (még nincs feltöltve)' : '') : ''}</small></div><button data-act="k-up" data-g="${g}" data-i="${i}" ${i ? '' : 'disabled'}>↑</button><button data-act="k-down" data-g="${g}" data-i="${i}" ${i < n - 1 ? '' : 'disabled'}>↓</button><button data-act="k-edit" data-g="${g}" data-id="${esc(c.id)}">Szerkesztés</button><button data-act="k-hide" data-g="${g}" data-id="${esc(c.id)}">${c.hidden ? 'Megjelenítés' : 'Elrejtés'}</button><button class="danger" data-act="k-del" data-g="${g}" data-id="${esc(c.id)}">Törlés</button></div>`; }))).join('');
   const gone = (S.kartyak.removed || []).map(defCard).filter(Boolean);
   $('#main').innerHTML = `<h2>Kártyák: játékok és web gyógyszerész</h2>${chgBanner('kartyak')}<div class="card"><p class="muted">Minden kártya szerkeszthető (cím, leírás, gomb, ikon), <b>elrejthető</b> (az oldalon nem látszik, de megmarad), <b>törölhető</b>, a sorrendet a nyilakkal állíthatod, és <b>új kártya</b> is hozzáadható. A beépített kártyák törlés után lent visszahozhatók. A módosítások a Közzététel után jelennek meg az oldalon.</p></div>`
     + (await Promise.all(['jatekok', 'web'].map(async g => `<div class="card"><h3 style="margin-top:0">${KG[g]}</h3>${await rows(g)}<div class="row"><button class="primary" data-act="k-new" data-g="${g}">+ Új kártya</button></div></div>`))).join('')
@@ -832,7 +847,7 @@ async function showHist(s) {
   try { const items = await histList(s, 30);
     HIST = items.map(h => { let obj = {}; try { obj = JSON.parse(h.json); } catch (e) {} return { ...h, obj }; });
     box.innerHTML = HIST.length ? HIST.map((h, i) => `<div class="item"><div class="t"><b>${fmtMs(h.ms)}</b>${i === 0 ? ' <span class="chg" style="background:#2e7d32;color:#fff">legutóbbi</span>' : ''}<small>${esc(h.by)} ${esc(h.note)} · ${esc(briefOf(s, h.obj))}</small></div><button data-act="h-view" data-s="${s}" data-id="${h.id}">Megnézem</button><button data-act="h-restore" data-s="${s}" data-id="${h.id}">Visszaállítás</button></div>`).join('') : '<p class="muted">Még nincs mentett előzmény.</p>';
-  } catch (e) { box.innerHTML = '<div class="warn">Az előzmények nem olvashatók. Nyisd meg a Beállítások fület, és kattints a „Szabályok ellenőrzése” gombra: a Firestore-szabályban szerepelnie kell a <code>history</code> blokknak. Hibakód: ' + esc((e.code || '') + ' – ' + (e.message || '')).slice(0, 400) + '</div>'; }
+  } catch (e) { box.innerHTML = '<div class="warn">Az előzmények nem olvashatók. Hibakód: ' + esc((e.code || '') + ' – ' + (e.message || '')).slice(0, 400) + '</div>'; }
 }
 async function applySection(k, o) {
   if (k === 'contact') S.contact = o; else if (k === 'impresszum' || k === 'adatkezeles') S[k] = o;
@@ -930,14 +945,14 @@ async function publish() {
     for (const d of S.dokumentumtar) { if (!d.file) continue; try {
       if (d.pend) { say('Dokumentum feltöltése…'); const dd = await idb.get('doc:' + d.id); if (!dd) throw new Error('a fájl elveszett – töltsd fel újra'); add(d.file, await blob(b64(dd))); }
       else if (have[d.file]) keep.add(d.file);
-      else if (DOC_FILE_DEFAULTS[d.id] && DOC_FILE_DEFAULTS[d.id].file === d.file) { say('Alapértelmezett dokumentum feltöltése…'); add(d.file, await blob(await dflt(d.file))); }
+      else if (DEFAULT_FILES.includes(d.file.split('/').pop())) { say('Alapértelmezett dokumentum feltöltése…'); add(d.file, await blob(await dflt(d.file))); }
       else throw new Error('a fájl hiányzik a tárházból – töltsd fel újra');
     } catch (e) { PUBSKIP.dok.add(d.id); warn('Dokumentum „' + d.title + '”: ' + e.message); } }
     for (const g of ['jatekok', 'web']) for (const c of S.kartyak[g]) if (c.file) keep.add(c.file);
     Object.keys(have).forEach(p => { if (p.startsWith('dokumentumok/') && !keep.has(p)) entries.push({ path: p, mode: '100644', type: 'blob', sha: null }); });
     for (const g of ['jatekok', 'web']) for (const c of S.kartyak[g]) { if (!c.file) continue; try {
       if (c.filePend) { say('Kártya fájljának feltöltése…'); const d = await idb.get('kfile:' + c.id); if (!d) throw new Error('a fájl elveszett – töltsd fel újra'); add(c.file, await blob(b64(d))); }
-      else if (!have[c.file]) throw new Error('a fájl hiányzik a tárházból – töltsd fel újra');
+      else if (!have[c.file]) { if (DEFAULT_FILES.includes(c.file.split('/').pop())) { say('Alapértelmezett fájl feltöltése…'); add(c.file, await blob(await dflt(c.file))); } else throw new Error('a fájl hiányzik a tárházból – töltsd fel újra'); }
     } catch (e) { PUBSKIP.kfile.add(c.id); warn('Kártya „' + c.title + '” fájlja: ' + e.message); } }
     { const cur = new Set(['jatekok', 'web'].flatMap(g => S.kartyak[g].map(c => c.file).filter(Boolean)));       // korábban feltöltött, gyökérbeli kártyafájlok: ha már nem kellenek, törlődnek
       ((published && published.kartyak) ? ['jatekok', 'web'].flatMap(g => (published.kartyak[g] || []).map(c => c.file).filter(Boolean)) : []).forEach(pth => { if (!pth.includes('/') && !cur.has(pth) && have[pth] && !ROOT_RESERVED.has(pth.toLowerCase())) entries.push({ path: pth, mode: '100644', type: 'blob', sha: null }); }); }
@@ -967,7 +982,7 @@ async function publish() {
     for (const g of ['jatekok', 'web']) for (const c of S.kartyak[g]) { if (c.iconPend && !PUBSKIP.kicon.has(c.id)) { await idb.del('kicon:' + c.id); delete c.iconPend; } if (c.filePend && !PUBSKIP.kfile.has(c.id)) { await idb.del('kfile:' + c.id); delete c.filePend; } }
     for (const h of S.hirek) for (const im of h.images) if (im.pend) { await idb.del('img:' + im.ref); im.pend = false; }
     S.blog.forEach((b, i) => { b.image = blogFinal[i].image; b.pending = false; }); repoCache = null;
-    published = pub; meta.publishedHash = warns.length ? 'reszleges-' + Date.now() : draftHash();
+    published = pub; meta.publishedRev = pub.rev; syncState = ''; meta.publishedHash = warns.length ? 'reszleges-' + Date.now() : draftHash();
     await Promise.all([saveDoc('hirdetesek', { list: S.hirdetesek }), saveDoc('blog', { list: S.blog }), saveDoc('hirek', { list: S.hirek }), saveDoc('szinezok', { list: S.szinezok }), saveDoc('dokumentumtar', { list: S.dokumentumtar, v: 2 }), saveDoc('kartyak', S.kartyak), saveDoc('pwa', S.pwa), saveDoc('meta', meta)]);
     for (const b of S.blog) await idb.del('blog:' + b.id);
     Object.values(PUBSKIP).forEach(x => x.clear()); pubState();
@@ -1004,7 +1019,7 @@ document.addEventListener('click', async e => {
     if (a === 'k-del') { const g = t.dataset.g, c = S.kartyak[g].find(x => x.id === id);
       if (await confirmBox('Biztosan törlöd ezt a kártyát: „' + c.title + '”? A törlés a közzétételkor lép életbe.' + (c.custom ? '' : ' (A beépített kártya később visszahozható.)'), 'Igen, törlés')) {
         if (c.iconPend) await idb.del('kicon:' + c.id); if (c.filePend) await idb.del('kfile:' + c.id);
-        S.kartyak[g] = S.kartyak[g].filter(x => x.id !== id); if (!c.custom && !S.kartyak.removed.includes(id)) S.kartyak.removed.push(id); return saveK(); } return; }
+        S.kartyak[g] = S.kartyak[g].filter(x => x.id !== id); if ((!c.custom || c.dflt) && !S.kartyak.removed.includes(id)) S.kartyak.removed.push(id); return saveK(); } return; }
     if (a === 'k-restore') { const d = defCard(id); if (!d) return; const { g, ...c } = d; S.kartyak[g].push(JSON.parse(JSON.stringify(c))); S.kartyak.removed = S.kartyak.removed.filter(x => x !== id); return saveK(); }
     if (a === 'k-reset') { if (await confirmBox('Visszaállítod az alapértelmezett kártyákat, szövegeket és sorrendet? A saját kártyák és az egyedi ikonok eltűnnek az oldalról (a közzétételkor).', 'Igen, visszaállítás')) { for (const g of ['jatekok', 'web']) for (const c of S.kartyak[g]) { if (c.iconPend) await idb.del('kicon:' + c.id); if (c.filePend) await idb.del('kfile:' + c.id); } S.kartyak = normKartyak(null); await saveDoc('kartyak', S.kartyak); toast('Visszaállítva (vázlat).'); go('kartyak'); } return; }
     if (a === 'new-dok') return dokForm(); if (a === 'edit-dok') return dokForm(id); if (a === 'save-dok') return saveDok(id, !!t.dataset.new);
