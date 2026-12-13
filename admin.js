@@ -5,7 +5,7 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/fireba
 import { getAuth, onAuthStateChanged, signInWithPopup, GoogleAuthProvider, signOut } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import { getFirestore, doc, getDocs, setDoc, collection, query, where, orderBy, limit, documentId, Timestamp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import cfg from './firebase-config.js';
-import { TEXTS, DEFAULT_VEL, DEFAULT_COL, DEFAULT_CARDS, DEFAULT_DOC, DOC_FILE_DEFAULTS, DEFAULT_FILES } from './texts-schema.js';
+import { TEXTS, DEFAULT_VEL, DEFAULT_COL, DEFAULT_CARDS, DEFAULT_DOC, DOC_FILE_DEFAULTS, DEFAULT_FILES, DEFAULT_MENU, DEFAULT_AI } from './texts-schema.js';
 const MANIFEST = {"id": "./", "name": "Gyógyszertáram – Gondviselés Gyógyszertár", "short_name": "Gyógyszertáram", "description": "Gondviselés Gyógyszertár – nyitvatartás, akciók, receptek és tünetkereső egy helyen.", "display": "standalone", "start_url": "./", "scope": "./", "lang": "hu", "dir": "ltr", "theme_color": "#1a1a1a", "background_color": "#ffffff", "categories": ["health", "medical"], "prefer_related_applications": false, "icons": [{"src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"}, {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}, {"src": "icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}]};
 const manifestFor = (set, rev) => ({ ...MANIFEST, icons: set ? [['192', '192', 'any'], ['512', '512', 'any'], ['512', '512-maskable', 'maskable']].map(([s, f, p]) => ({ src: 'ikon/' + set + '-' + f + '.png?v=' + rev, sizes: s + 'x' + s, type: 'image/png', purpose: p })) : MANIFEST.icons });
 
@@ -53,8 +53,8 @@ let published = null;  // a jelenleg közzétett content/site.js tartalma
 let meta = {}, settings = {}, tab = 'attekintes';
 const KEYS = ['contact', 'impresszum', 'adatkezeles', 'receptek', 'blog', 'hirdetesek'];
 
-const HK = ['contact', 'impresszum', 'adatkezeles', 'receptek', 'blog', 'hirek', 'hirdetesek', 'szovegek', 'velemenyek', 'szinezok', 'rendkivuli', 'kartyak', 'dokumentumtar'];
-const sectionObj = k => ({ contact: S.contact, impresszum: S.impresszum, adatkezeles: S.adatkezeles, receptek: { list: S.receptek }, blog: { list: S.blog.map(x => ({ ...x })) }, hirek: { list: S.hirek }, hirdetesek: { list: S.hirdetesek }, szovegek: { map: S.szovegek }, velemenyek: { list: S.velemenyek }, szinezok: { list: S.szinezok }, rendkivuli: { list: S.rendkivuli }, kartyak: S.kartyak, dokumentumtar: { list: S.dokumentumtar, v: 2 } })[k];
+const HK = ['ai', 'menu', 'contact', 'impresszum', 'adatkezeles', 'receptek', 'blog', 'hirek', 'hirdetesek', 'szovegek', 'velemenyek', 'szinezok', 'rendkivuli', 'kartyak', 'dokumentumtar'];
+const sectionObj = k => ({ contact: S.contact, impresszum: S.impresszum, adatkezeles: S.adatkezeles, receptek: { list: S.receptek }, blog: { list: S.blog.map(x => ({ ...x })) }, hirek: { list: S.hirek }, hirdetesek: { list: S.hirdetesek }, szovegek: { map: S.szovegek }, velemenyek: { list: S.velemenyek }, szinezok: { list: S.szinezok }, rendkivuli: { list: S.rendkivuli }, kartyak: S.kartyak, menu: S.menu, ai: S.ai, dokumentumtar: { list: S.dokumentumtar, v: 2 } })[k];
 const baseJson = {}, lastHist = {}; let histOK = true, HIST = [];
 const fmtMs = ms => new Date(ms).toLocaleString('hu-HU');
 async function histList(section, n) {
@@ -92,6 +92,19 @@ async function fetchPublished() {
   }
   return null;
 }
+function normAi(x) {
+  const D = DEFAULT_AI, o = (x && typeof x === 'object') ? x : {};
+  return { enabled: !!o.enabled, url: String(o.url || D.url).trim().slice(0, 300), welcome: String(o.welcome || '').slice(0, 300), extra: String(o.extra || '').slice(0, 1500), qa: String(o.qa || '').slice(0, 20000) };
+}
+function normMenu(m) {
+  const D = JSON.parse(JSON.stringify(DEFAULT_MENU)); if (!m || !Array.isArray(m.nav)) return D;
+  const had = new Set((m.fooldal && m.fooldal.order) || []);
+  const out = { nav: m.nav.map(n => ({ ...n })), fooldal: { order: [...((m.fooldal && m.fooldal.order) || D.fooldal.order)], hidden: [...((m.fooldal && m.fooldal.hidden) || [])] } };
+  D.nav.forEach(d => { if (!out.nav.some(n => n.k === d.k)) out.nav.push({ ...d }); });
+  D.fooldal.order.forEach(id => { if (!out.fooldal.order.includes(id)) { out.fooldal.order.push(id); if (m.fooldal && !had.has(id) && D.fooldal.hidden.includes(id)) out.fooldal.hidden.push(id); } });
+  if (!m.fooldal) out.fooldal.hidden = [...D.fooldal.hidden];
+  return out;
+}
 function docDefaults(L, ver) {        // a két napló alapértelmezett, cserélhető PDF-fájlja (ha nincs saját fájl megadva)
   const out = (L || []).map(d => (DOC_FILE_DEFAULTS[d.id] && !d.file && !d.pend) ? { ...d, ...DOC_FILE_DEFAULTS[d.id] } : d);
   if (ver !== undefined && ver < 2 && !out.some(d => d.id === 'card-eeszt')) out.unshift(JSON.parse(JSON.stringify(DEFAULT_DOC.find(d => d.id === 'card-eeszt'))));   // az EgészségAblak kártya mostantól a lista része
@@ -101,9 +114,9 @@ function fromPub(P) {
   return {
     contact: { contact: P.contact || { phone: '', email: '', address: '', facebook: '', instagram: '' }, hours: P.hours || [0, 1, 2, 3, 4, 5, 6].map(d => ({ d, s: [] })) },
     impresszum: P.impresszum || { html: '', date: huDate() }, adatkezeles: P.adatkezeles || { html: '', date: huDate() },
-    kartyak: normKartyak(P.kartyak), dokumentumtar: docDefaults(JSON.parse(JSON.stringify(P.dokumentumtar || DEFAULT_DOC)), P.dokumentumtar ? (P.dokumentumtarV || 1) : 2),
+    kartyak: normKartyak(P.kartyak), menu: normMenu(P.menu), ai: normAi(P.ai), dokumentumtar: docDefaults(JSON.parse(JSON.stringify(P.dokumentumtar || DEFAULT_DOC)), P.dokumentumtar ? (P.dokumentumtarV || 1) : 2),
     rendkivuli: (P.rendkivuli || []).map(x => ({ id: uid(), title: excTitle(x), ...x })), szinezok: (P.szinezok || DEFAULT_COL).map(c => ({ ...c })), szovegek: P.szovegek || {}, velemenyek: (P.velemenyek || DEFAULT_VEL).map(v => ({ id: uid(), title: v.text, stars: v.stars || 5, source: v.source || 'Google-értékelés' })),
-    hirek: (P.hirek || []).map(h => ({ id: uid(), title: h.title || '', date: h.date || '', text: h.text || '', images: (h.refs || h.images || []).map((r, i) => ({ ref: String(r), size: ((h.sizes || [])[i]) || 100 })), fbUrl: h.fbUrl || '', fbLabel: h.fbLabel || '', fbHide: !!h.fbHide })),
+    hirek: (P.hirek || []).map(h => ({ id: uid(), title: h.title || '', date: h.date || '', text: h.text || '', images: (h.refs || h.images || []).map((r, i) => ({ ref: String(r), size: ((h.sizes || [])[i]) || 100 })), fbUrl: h.fbUrl || '', fbLabel: h.fbLabel || '', fbHide: !!h.fbHide, fbEmbed: h.fbEmbed || '' })),
     receptek: (P.receptek || []).map(r => ({ id: uid(), ...r })), blog: (P.blog || []).map(b => ({ id: uid(), ...b })),
     hirdetesek: (P.hirdetesek || []).map(a => ({ id: uid(), file: String(a.src || '').replace(/^hirdetesek\//, ''), href: a.href || '', alt: a.alt || '', from: a.from || '', to: a.to || '', newTab: !!a.newTab }))
   };
@@ -118,6 +131,8 @@ async function loadAll() {
   S.receptek = (m.receptek && m.receptek.list) || D.receptek; S.blog = (m.blog && m.blog.list) || D.blog; S.hirek = (m.hirek && m.hirek.list) || D.hirek; S.szovegek = (m.szovegek && m.szovegek.map) || D.szovegek; S.szinezok = (m.szinezok && m.szinezok.list) || D.szinezok; S.rendkivuli = (m.rendkivuli && m.rendkivuli.list) || D.rendkivuli; S.kartyak = normKartyak(m.kartyak && m.kartyak.jatekok ? m.kartyak : D.kartyak); S.dokumentumtar = (m.dokumentumtar && m.dokumentumtar.list) ? docDefaults(m.dokumentumtar.list, m.dokumentumtar.v || 1) : D.dokumentumtar; S.rendkivuli.forEach(x => { x.id = x.id || uid(); x.title = excTitle(x); }); S.velemenyek = (m.velemenyek && m.velemenyek.list) || D.velemenyek; S.pwa = Object.assign({ def: false, android: false, ios: false, bg: '#ffffff' }, m.pwa || {}, { pend: (m.pwa && m.pwa.pend) || {} }); delete S.pwa.custom; delete S.pwa.pending; S.hirdetesek = (m.hirdetesek && m.hirdetesek.list) || D.hirdetesek;
   S.receptek.forEach(r => r.id = r.id || uid()); S.blog.forEach(b => b.id = b.id || uid()); S.hirek.forEach(h => h.id = h.id || uid());
   meta = m.meta || { cookieVersion: (P.cookieVersion || 1), stats: P.stats || { mode: 'apps-script' }, publishedHash: '' };
+  S.menu = (m.menu && m.menu.nav) ? normMenu(m.menu) : D.menu;
+  S.ai = (m.ai && typeof m.ai === 'object' && 'enabled' in m.ai) ? normAi(m.ai) : D.ai;
   HK.forEach(k => baseJson[k] = JSON.stringify(sectionObj(k)));
   // automatikus szinkron az élő oldallal
   syncState = '';
@@ -141,7 +156,7 @@ async function adoptPublished(P) {
   meta.cookieVersion = P.cookieVersion || 1; meta.stats = P.stats || { mode: 'apps-script' };
   for (const a of S.hirdetesek) await idb.del('ad:' + a.id);
   meta.publishedHash = draftHash(); meta.publishedRev = P.rev || 0; syncState = '';
-  await Promise.all([saveDoc('contact', S.contact), saveDoc('impresszum', S.impresszum), saveDoc('adatkezeles', S.adatkezeles), saveDoc('receptek', { list: S.receptek }), saveDoc('blog', { list: S.blog }), saveDoc('hirek', { list: S.hirek }), saveDoc('szovegek', { map: S.szovegek }), saveDoc('szinezok', { list: S.szinezok }), saveDoc('rendkivuli', { list: S.rendkivuli }), saveDoc('kartyak', S.kartyak), saveDoc('dokumentumtar', { list: S.dokumentumtar, v: 2 }), saveDoc('velemenyek', { list: S.velemenyek }), saveDoc('hirdetesek', { list: S.hirdetesek }), saveDoc('meta', meta)]);
+  await Promise.all([saveDoc('contact', S.contact), saveDoc('impresszum', S.impresszum), saveDoc('adatkezeles', S.adatkezeles), saveDoc('receptek', { list: S.receptek }), saveDoc('blog', { list: S.blog }), saveDoc('hirek', { list: S.hirek }), saveDoc('szovegek', { map: S.szovegek }), saveDoc('szinezok', { list: S.szinezok }), saveDoc('rendkivuli', { list: S.rendkivuli }), saveDoc('kartyak', S.kartyak), saveDoc('menu', S.menu), saveDoc('ai', S.ai), saveDoc('dokumentumtar', { list: S.dokumentumtar, v: 2 }), saveDoc('velemenyek', { list: S.velemenyek }), saveDoc('hirdetesek', { list: S.hirdetesek }), saveDoc('meta', meta)]);
 }
 
 /* ---------- a közzétett tartalom összeállítása ---------- */
@@ -155,7 +170,7 @@ function resolveRef(ref, files) {       // „AD1” vagy „kep.png” → a t�
   const pr = p => (/^ad\d+$/i.test(ref) && p.startsWith('hirdetesek/')) ? -1 : p.split('/').length;
   hit.sort((a, b) => pr(a) - pr(b)); return hit[0] || '';
 }
-const pubNews = (h, imgs) => ({ title: h.title, date: h.date, text: h.text, images: imgs || h.images.map(i => i.ref), refs: h.images.map(i => i.ref), sizes: h.images.map(i => i.size || 100), fbUrl: h.fbUrl || '', fbLabel: h.fbLabel || '', fbHide: !!h.fbHide });
+const pubNews = (h, imgs) => ({ title: h.title, date: h.date, text: h.text, images: imgs || h.images.map(i => i.ref), refs: h.images.map(i => i.ref), sizes: h.images.map(i => i.size || 100), fbUrl: h.fbUrl || '', fbLabel: h.fbLabel || '', fbHide: !!h.fbHide, fbEmbed: h.fbEmbed || '' });
 let lastPubWarn = '';
 const PUBSKIP = { col: new Set(), dok: new Set(), kfile: new Set(), kicon: new Set(), pwa: new Set() };   // a közzétételnél sikertelen elemek: ezek kimaradnak, a többi megjelenik
 function buildPublic(adFinal, blogFinal, newsFinal) {
@@ -165,7 +180,7 @@ function buildPublic(adFinal, blogFinal, newsFinal) {
     receptek: S.receptek.map(({ id, ...r }) => r), blog: blogFinal || S.blog.map(b => ({ title: b.title, date: b.date, body: b.body, image: b.image || '', imageAlt: b.imageAlt || '', imageSize: b.imageSize || 100 })),
     hirek: newsFinal || S.hirek.map(h => pubNews(h)),
     rendkivuli: S.rendkivuli.map(({ id, title, ...r }) => r), szinezok: S.szinezok.filter(c => !PUBSKIP.col.has(c.id)).map(c => ({ id: c.id, title: c.title, full: c.full, thumb: c.thumb })), szovegek: S.szovegek, velemenyek: S.velemenyek.map(v => ({ text: v.title, stars: v.stars || 5, source: v.source || 'Google-értékelés' })), pwa: { def: !!S.pwa.def && !PUBSKIP.pwa.has('def'), android: !!S.pwa.android && !PUBSKIP.pwa.has('android'), ios: !!S.pwa.ios && !PUBSKIP.pwa.has('ios') },
-    kartyak: pubKartyak(), dokumentumtar: S.dokumentumtar.filter(d => !(d.kind === 'file' && PUBSKIP.dok.has(d.id))).map(({ pend, ...r }) => PUBSKIP.dok.has(r.id) ? { ...r, file: '', fname: '', label: undefined } : r), dokumentumtarV: 2,
+    kartyak: pubKartyak(), menu: S.menu, ai: normAi(S.ai), dokumentumtar: S.dokumentumtar.filter(d => !(d.kind === 'file' && PUBSKIP.dok.has(d.id))).map(({ pend, ...r }) => PUBSKIP.dok.has(r.id) ? { ...r, file: '', fname: '', label: undefined } : r), dokumentumtarV: 2,
     hirdetesek: adFinal || S.hirdetesek.map(a => ({ src: a.file ? 'hirdetesek/' + a.file : '', href: a.href || '', alt: a.alt || '', from: a.from || '', to: a.to || '', newTab: !!a.newTab })),
     stats: meta.stats || { mode: 'apps-script' } };
 }
@@ -187,7 +202,7 @@ function diff() {
     (pub || []).forEach(p => { if (!seen.has(keyF(p))) { add(tab, 'törölve', label + ': ' + keyF(p)); (del[tab] = del[tab] || []).push(keyF(p)); } }); };
   ld('receptek', 'Recept', S.receptek, P.receptek, x => x.name, ({ id, isNew, ...r }) => r);
   ld('blog', 'Blog', S.blog, P.blog, x => x.title, b => ({ title: b.title, date: b.date, body: b.body, image: b.pending ? '#új' : (b.image || ''), imageAlt: b.imageAlt || '', imageSize: b.imageSize || 100 }));
-  ld('hirek', 'Hír', S.hirek, P.hirek, x => x.title, h => ({ title: h.title, date: h.date, text: h.text, refs: h.refs || (h.images || []).map(i => typeof i === 'string' ? i : i.ref), sizes: h.sizes || (h.images || []).map(i => (i && i.size) || 100), fbUrl: h.fbUrl || '', fbLabel: h.fbLabel || '', fbHide: !!h.fbHide }));
+  ld('hirek', 'Hír', S.hirek, P.hirek, x => x.title, h => ({ title: h.title, date: h.date, text: h.text, refs: h.refs || (h.images || []).map(i => typeof i === 'string' ? i : i.ref), sizes: h.sizes || (h.images || []).map(i => (i && i.size) || 100), fbUrl: h.fbUrl || '', fbLabel: h.fbLabel || '', fbHide: !!h.fbHide, fbEmbed: h.fbEmbed || '' }));
   const ads = a => ({ f: a.pending ? '#új' : a.file, href: a.href || '', alt: a.alt || '', from: a.from || '', to: a.to || '', newTab: !!a.newTab });
   if (canon(S.hirdetesek.map(ads)) !== canon((P.hirdetesek || []).map(a => ads({ file: String(a.src || '').replace(/^hirdetesek\//, ''), ...a })))) add('hirdetesek', 'módosítva', 'Hirdetések (' + S.hirdetesek.length + ' db)');
   ld('szinezok', 'Színező', S.szinezok, P.szinezok || DEFAULT_COL, x => x.title, x => ({ id: x.id, title: x.title, pend: !!x.pend }));
@@ -196,6 +211,8 @@ function diff() {
   if (canon(S.szovegek || {}) !== canon(P.szovegek || {})) add('szovegek', 'módosítva', 'Főoldal szövegei');
   ld('velemenyek', 'Vélemény', S.velemenyek, P.velemenyek || DEFAULT_VEL, x => x.title || x.text, v => ({ text: v.title || v.text, stars: v.stars || 5, source: v.source || 'Google-értékelés' }));
   { const pw = P.pwa || {}; if (['def', 'android', 'ios'].some(s => !!S.pwa[s] !== !!pw[s] || (S.pwa.pend || {})[s])) add('pwa', 'módosítva', 'Alkalmazás-ikon'); }
+  if (canon(normAi(S.ai)) !== canon(normAi(P.ai))) add('ai', 'módosítva', 'AI asszisztens beállításai');
+  if (canon(S.menu) !== canon(normMenu(P.menu))) add('menu', 'módosítva', 'Menü és főoldali panelek');
   if (canon(S.kartyak) !== canon(normKartyak(P.kartyak))) add('kartyak', 'módosítva', 'Kártyák (szöveg, sorrend, ikon, elrejtés, új/törölt kártya)');
   ld('dokumentumtar', 'Dokumentum', S.dokumentumtar, P.dokumentumtar || DEFAULT_DOC, x => x.title, x => ({ id: x.id, kind: x.kind, title: x.title, desc: x.desc || '', intro: x.intro || '', items: x.items || [], file: x.pend ? '#új' : (x.file || ''), fname: x.fname || '', label: x.label || '' }));
   { const pi = (P.dokumentumtar || DEFAULT_DOC).map(x => x.id).filter(i => S.dokumentumtar.some(s => s.id === i)), ci = S.dokumentumtar.map(x => x.id).filter(i => pi.includes(i)); if (canon(pi) !== canon(ci)) add('dokumentumtar', 'módosítva', 'Dokumentumok sorrendje'); }
@@ -269,7 +286,7 @@ function renderPng(img, max) {                    // átlátszó hátterű PNG, 
 }
 
 /* ---------- nézetek ---------- */
-const TABS = [['attekintes', 'Áttekintés / Közzététel'], ['kapcsolat', 'Kapcsolat és nyitvatartás'], ['rendkivuli', 'Rendkívüli nyitvatartás'], ['impresszum', 'Impresszum'], ['adatkezeles', 'Adatkezelés és süti'], ['receptek', 'Receptek'], ['blog', 'Blog'], ['hirek', 'Hírek'], ['szovegek', 'Főoldal szövegei'], ['velemenyek', 'Vélemények'], ['szinezok', 'Színezők'], ['kartyak', 'Kártyák (játékok, web gyógyszerész)'], ['dokumentumtar', 'Dokumentumtár'], ['hirdetesek', 'Hirdetések'], ['statisztika', 'Statisztika'], ['pwa', 'Alkalmazás-ikon'], ['beallitasok', 'Beállítások']];
+const TABS = [['attekintes', 'Áttekintés / Közzététel'], ['kapcsolat', 'Kapcsolat és nyitvatartás'], ['rendkivuli', 'Rendkívüli nyitvatartás'], ['impresszum', 'Impresszum'], ['adatkezeles', 'Adatkezelés és süti'], ['receptek', 'Receptek'], ['blog', 'Blog'], ['hirek', 'Hírek'], ['szovegek', 'Főoldal szövegei'], ['velemenyek', 'Vélemények'], ['szinezok', 'Színezők'], ['kartyak', 'Kártyák (játékok, web gyógyszerész)'], ['menu', 'Menü és főoldal'], ['ai', 'AI asszisztens'], ['dokumentumtar', 'Dokumentumtár'], ['hirdetesek', 'Hirdetések'], ['statisztika', 'Statisztika'], ['pwa', 'Alkalmazás-ikon'], ['beallitasok', 'Beállítások']];
 function renderTabs() { $('#tabs').innerHTML = TABS.map(([k, n]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${n}${DF.tabs[k] ? `<span class="chg">${DF.tabs[k]}</span>` : ''}</button>`).join(''); }
 const V = {};
 async function go(t) { tab = t; DF = diff(); renderTabs(); $('#main').innerHTML = ''; await V[t](); if (HTABS[t] && tab === t) $('#main').insertAdjacentHTML('beforeend', histBox(HTABS[t])); pubState(); window.scrollTo(0, 0); }
@@ -391,10 +408,16 @@ async function knownFiles() {       // a tárház képei + a hirdetések jövőb
   S.hirdetesek.forEach((a, i) => { f['hirdetesek/AD' + (i + 1) + '.' + (a.pending ? 'jpg' : ((a.file.split('.').pop() || 'jpg').toLowerCase()))] = 'ad:' + i; });
   return f;
 }
-function readNewsFields() { const h = NEWS; h.title = $('#n-title').value.trim(); h.date = $('#n-date').value || today(); h.text = $('#n-text').value; h.fbUrl = $('#n-fburl').value.trim(); h.fbLabel = $('#n-fblabel').value.trim(); h.fbHide = $('#n-fbhide').checked; }
+function fbExtract(v) {   // beillesztett beágyazási kódból (iframe / fb-post) vagy sima linkből kinyeri a poszt címét; csak facebook.com / fb.watch fogadható el
+  v = String(v || '').trim(); if (!v) return '';
+  const m = /data-href=["']([^"']+)["']/.exec(v) || /[?&]href=([^&"'\s]+)/.exec(v);
+  let u = m ? m[1] : v; try { u = decodeURIComponent(u); } catch (e) {} u = u.replace(/&amp;/g, '&').trim();
+  return /^https:\/\/(www\.|m\.|web\.)?(facebook\.com|fb\.watch)\/[^\s"'<>]{3,400}$/.test(u) ? u : '';
+}
+function readNewsFields() { const h = NEWS; h.title = $('#n-title').value.trim(); h.date = $('#n-date').value || today(); h.text = $('#n-text').value; h.fbUrl = $('#n-fburl').value.trim(); h.fbLabel = $('#n-fblabel').value.trim(); h.fbHide = $('#n-fbhide').checked; h.fbEmbed = ($('#n-fbembed') || { value: '' }).value.trim(); }
 async function newsForm(id) {
   const h = S.hirek.find(x => x.id === id);
-  NEWS = h ? JSON.parse(JSON.stringify(h)) : { id: uid(), title: '', date: today(), text: '', images: [], fbUrl: '', fbLabel: '', fbHide: false, isNew: true };
+  NEWS = h ? JSON.parse(JSON.stringify(h)) : { id: uid(), title: '', date: today(), text: '', images: [], fbUrl: '', fbLabel: '', fbHide: false, fbEmbed: '', isNew: true };
   return renderNewsForm();
 }
 async function renderNewsForm() {
@@ -414,13 +437,15 @@ async function renderNewsForm() {
   <div class="row" style="margin-top:0"><input id="n-ref" list="n-names" placeholder="AD1" style="max-width:320px"><datalist id="n-names">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist><button data-act="n-addref">Hozzáadás</button></div>
   <h3>Facebook-gomb</h3><label class="inl"><input type="checkbox" id="n-fbhide" ${h.fbHide ? 'checked' : ''}> Ne jelenjen meg gomb ennél a hírnél</label>
   <div class="g2"><div><label>Gomb felirata (üresen: „Megtekintés Facebookon”)</label><input id="n-fblabel" value="${esc(h.fbLabel)}"></div><div><label>Gomb hivatkozása (üresen: a gyógyszertár Facebook-oldala)</label><input id="n-fburl" placeholder="https://…" value="${esc(h.fbUrl)}"></div></div>
+  <label>Facebook-poszt beágyazása (nem kötelező): illeszd be a poszt linkjét vagy a Facebook „Beágyazás” kódját – ha megadod, a kép helyén a poszt jelenik meg (csak a külső tartalmak engedélyezése után)</label><textarea id="n-fbembed" style="min-height:70px" placeholder="https://www.facebook.com/…/posts/… vagy a beágyazási kód">${esc(h.fbEmbed || '')}</textarea>
   <div class="row"><button class="primary" data-act="save-hirek" data-id="${h.id}" data-new="${h.isNew ? 1 : ''}">Mentés (vázlat)</button><button data-act="back">Mégse</button></div></div>`;
 }
 async function saveNews(id, isNew) {
   readNewsFields(); const h = NEWS;
   if (!h.title || !h.text.trim()) return toast('A cím és a szöveg kötelező.', true);
   if (h.fbUrl && !/^https:\/\//.test(h.fbUrl)) return toast('A Facebook-gomb hivatkozása https:// kezdetű legyen.', true);
-  const item = { id, title: h.title, date: h.date, text: h.text, images: h.images, fbUrl: h.fbUrl, fbLabel: h.fbLabel, fbHide: h.fbHide };
+  if (h.fbEmbed) { const u = fbExtract(h.fbEmbed); if (!u) return toast('A Facebook-beágyazásnál a poszt linkje (https://www.facebook.com/…) vagy a Facebook „Beágyazás” kódja kell.', true); h.fbEmbed = u; }
+  const item = { id, title: h.title, date: h.date, text: h.text, images: h.images, fbUrl: h.fbUrl, fbLabel: h.fbLabel, fbHide: h.fbHide, fbEmbed: h.fbEmbed };
   if (isNew) S.hirek.push(item); else S.hirek[S.hirek.findIndex(x => x.id === id)] = item;
   try { await saveDoc('hirek', { list: S.hirek }); toast('Mentve (vázlat).'); go('hirek'); } catch (e) { fail(e); }
 }
@@ -538,7 +563,7 @@ async function kartyaIconSrc(c) { if (!c.icon) return ''; if (c.iconPend) return
 const saveK = async () => { await saveDoc('kartyak', S.kartyak); go('kartyak'); };
 V.kartyak = async () => {
   const rows = async g => (await Promise.all(S.kartyak[g].map(async (c, i) => { const src = await kartyaIconSrc(c), n = S.kartyak[g].length;
-    return `<div class="item" style="${c.hidden ? 'opacity:.6' : ''}"><b style="min-width:2em">${i + 1}.</b>${src ? `<img src="${esc(src)}" alt="" style="width:40px;height:40px;object-fit:contain;border-radius:8px;background:#e5eae6">` : ''}<div class="t"><b>${esc(c.title)}</b><small>${c.custom && !c.dflt ? 'saját kártya' : 'beépített kártya'}${c.hidden ? ' · <b>elrejtve az oldalon</b>' : ''}${c.iconPend ? ' · új ikon, még nincs feltöltve' : ''}${c.file ? ' · fájl: ' + esc(c.file) + (c.filePend ? ' (még nincs feltöltve)' : '') : ''}</small></div><button data-act="k-up" data-g="${g}" data-i="${i}" ${i ? '' : 'disabled'}>↑</button><button data-act="k-down" data-g="${g}" data-i="${i}" ${i < n - 1 ? '' : 'disabled'}>↓</button><button data-act="k-edit" data-g="${g}" data-id="${esc(c.id)}">Szerkesztés</button><button data-act="k-hide" data-g="${g}" data-id="${esc(c.id)}">${c.hidden ? 'Megjelenítés' : 'Elrejtés'}</button><button class="danger" data-act="k-del" data-g="${g}" data-id="${esc(c.id)}">Törlés</button></div>`; }))).join('');
+    return `<div class="item" style="${c.hidden ? 'opacity:.6' : ''}"><b style="min-width:2em">${i + 1}.</b>${src ? `<img src="${esc(src)}" alt="" style="width:40px;height:40px;object-fit:contain;border-radius:8px;background:#e5eae6">` : ''}<div class="t"><b>${esc(c.title)}</b><small>${c.custom && !c.dflt ? 'saját kártya' : 'beépített kártya'}${c.hidden ? ' · <b>elrejtve az oldalon</b>' : ''}${c.iconPend ? ' · új ikon, még nincs feltöltve' : ''}${c.file ? ' · fájl: ' + esc(c.file) + (c.filePend ? ' (még nincs feltöltve)' : '') : ''}</small></div><button data-act="k-up" data-g="${g}" data-i="${i}" ${i ? '' : 'disabled'}>↑</button><button data-act="k-down" data-g="${g}" data-i="${i}" ${i < n - 1 ? '' : 'disabled'}>↓</button><button data-act="k-edit" data-g="${g}" data-id="${esc(c.id)}">Szerkesztés</button><button data-act="k-hide" data-g="${g}" data-id="${esc(c.id)}">${c.hidden ? 'Megjelenítés' : 'Elrejtés'}</button>${c.nodel ? '' : `<button class="danger" data-act="k-del" data-g="${g}" data-id="${esc(c.id)}">Törlés</button>`}</div>`; }))).join('');
   const gone = (S.kartyak.removed || []).map(defCard).filter(Boolean);
   $('#main').innerHTML = `<h2>Kártyák: játékok és web gyógyszerész</h2>${chgBanner('kartyak')}<div class="card"><p class="muted">Minden kártya szerkeszthető (cím, leírás, gomb, ikon), <b>elrejthető</b> (az oldalon nem látszik, de megmarad), <b>törölhető</b>, a sorrendet a nyilakkal állíthatod, és <b>új kártya</b> is hozzáadható. A beépített kártyák törlés után lent visszahozhatók. A módosítások a Közzététel után jelennek meg az oldalon.</p></div>`
     + (await Promise.all(['jatekok', 'web'].map(async g => `<div class="card"><h3 style="margin-top:0">${KG[g]}</h3>${await rows(g)}<div class="row"><button class="primary" data-act="k-new" data-g="${g}">+ Új kártya</button></div></div>`))).join('')
@@ -553,6 +578,7 @@ async function kartyaForm(g, id) {
 }
 async function renderKForm() {
   const c = KF, g = c.g, hasHref = c.custom || c.id === 'haziorvosok', blocksOk = g === 'web' && (c.custom || Array.isArray(c.blocks) && c.id === 'haziorvosok');
+  if (c.ad) { $('#main').innerHTML = `<h2>Hirdetési panel · ${esc(KG[g])}</h2><div class="card"><p class="muted">Ez a kártya a Hirdetések fül képeit mutatja (azonos a főoldali hirdetési panellel), enyhén sötétebb háttérrel. Nem törölhető, de elrejthető és a sorrendje módosítható a Kártyák listában.</p><label>Felirat</label><input id="k-title" value="${esc(c.title)}"><div class="row"><button class="primary" data-act="k-save">Mentés (vázlat)</button><button data-act="back">Mégse</button></div></div>`; return; }
   const src = c.newIcon ? c.newIcon.data : (c.icon && !c.iconRm ? await kartyaIconSrc(c) : '');
   $('#main').innerHTML = `<h2>${c.isNew ? 'Új kártya' : 'Kártya szerkesztése'} · ${esc(KG[g])}</h2><div class="card"><label>Cím</label><input id="k-title" value="${esc(c.title)}">
   <label>Leírás</label><textarea id="k-desc">${esc(c.desc || '')}</textarea>
@@ -568,7 +594,7 @@ async function renderKForm() {
 }
 function readKForm() {
   const c = KF; if (!c || !$('#k-title')) return;
-  c.title = $('#k-title').value.trim(); c.desc = $('#k-desc').value.trim();
+  c.title = $('#k-title').value.trim(); c.desc = ($('#k-desc') || { value: c.desc || '' }).value.trim();
   if ($('#k-cta')) c.cta = $('#k-cta').value.trim(); if ($('#k-href')) c.href = $('#k-href').value.trim();
   if ($('#k-newtab')) c.newTab = $('#k-newtab').checked; if ($('#k-cat')) c.cat = $('#k-cat').value; if ($('#k-icorm')) c.iconRm = $('#k-icorm').checked; if ($('#k-filerm')) c.fileRm = $('#k-filerm').checked;
   document.querySelectorAll('[data-kb]').forEach(el => { const b = (c.blocks || [])[+el.dataset.kb]; if (!b) return; const f = el.dataset.kbf; b[f] = f === 'lines' ? el.value.split('\n').map(x => x.trim()).filter(Boolean) : el.value; });
@@ -603,6 +629,42 @@ document.addEventListener('change', async e => {
   try { const img = await loadImg(f); KF.newIcon = { data: renderPng(img, 160), name: f.name }; KF.iconRm = false; await renderKForm(); } catch (err) { fail(err); }
 });
 
+
+
+/* --- AI asszisztens (Cloudflare Worker + Gemini) beállításai --- */
+const okWorkerUrl = u => /^https:\/\/[A-Za-z0-9.-]+(:\d+)?(\/[A-Za-z0-9_.\-\/%?=&]*)?$/.test(String(u || '').trim());
+function readAi() {
+  if (!$('#ai-url')) return;
+  S.ai = normAi({ enabled: $('#ai-en').checked, url: $('#ai-url').value, welcome: $('#ai-welcome').value, extra: $('#ai-extra').value, qa: $('#ai-qa').value });
+}
+V.ai = async () => {
+  const a = S.ai;
+  $('#main').innerHTML = `<h2>AI asszisztens</h2>${chgBanner('ai')}
+  <div class="card"><label class="inl"><input type="checkbox" id="ai-en" ${a.enabled ? 'checked' : ''}> <b>Az AI asszisztens bekapcsolva</b> (a lebegő telefongomb váltakozik a chat-ikonnal, a telefonpanelben megjelenik a „Kérdezze AI asszisztensünket” gomb, és az adatkezelési tájékoztató automatikusan kiegészül az AI-fejezettel)</label>
+  <label>Cloudflare Worker címe (https://….workers.dev) – ezt itt, az adminban kell megadni vagy módosítani; a főoldalon nincs beállítófelület</label>
+  <input id="ai-url" value="${esc(a.url)}" placeholder="https://gyogyszertar-ai.valami.workers.dev">
+  <p class="muted">Üresen hagyva az asszisztens <b>offline módban</b> működik: a weboldal tartalmából válaszol, külső szolgáltatónak semmit nem küld. A Gemini API-kulcsot <b>nem itt</b>, hanem a Cloudflare Worker „Secret” változójában kell tárolni (<code>GEMINI_API_KEY</code>) – így a weboldalon és a böngészőben soha nem látható. Részletek: dokumentáció / AI_BEALLITAS.md.</p>
+  <div class="row"><button data-act="ai-test">Kapcsolat tesztelése</button></div><p id="ai-test-out" class="muted"></p>
+  <label>Üdvözlő szöveg (nem kötelező)</label><textarea id="ai-welcome" style="min-height:60px">${esc(a.welcome)}</textarea>
+  <label>Kiegészítő utasítás az AI-nak (nem kötelező; pl. hangnem, aktuális különleges tudnivaló)</label><textarea id="ai-extra" style="min-height:90px">${esc(a.extra)}</textarea>
+  <label>Saját kérdés–válasz lista (nem kötelező; soronként: <code>kérdés | kulcsszavak, vesszővel | válasz</code>) – ezeket az asszisztens elsőbbséggel használja</label><textarea id="ai-qa" style="min-height:160px" placeholder="Hol parkolhatok? | parkolás, autó, parkoló | A gyógyszertár előtt ingyenes parkoló áll rendelkezésre.">${esc(a.qa)}</textarea>
+  <div class="row"><button class="primary" data-act="ai-save">Mentés (vázlat)</button></div></div>
+  <div class="card"><h3 style="margin-top:0">Fontos tudnivalók</h3><ul><li>A tudásbázist az asszisztens futás közben építi a weboldal <b>nyilvános fájljaiból</b> (közzétett tartalom, az oldalak szövege, a fenti kérdés–válasz lista). A tünetkereső és a játékok tartalmából nem válaszol.</li><li>Egészségügyi kérdésre, személyes adatot tartalmazó üzenetre a böngésző szűrője nem küldi el az üzenetet, hanem figyelmeztet.</li><li>Az első használat előtt a látogató elfogadja az AI-tájékoztatót (hozzájárulás). A bekapcsolással az adatkezelési tájékoztató automatikusan kiegészül az AI asszisztens fejezetével (cél, adatok, jogalap, címzettek: Cloudflare, Google; harmadik országba továbbítás; megőrzés; jogok).</li><li>Google AI Studio <b>ingyenes</b> kulcs esetén a Google a tartalmakat a saját feltételei szerint szolgáltatásfejlesztésre is felhasználhatja – ezt az adatkezelőnek mérlegelnie kell (fizetős szint ajánlott).</li></ul></div>`;
+};
+/* --- Menü és főoldal: fejléc fülei (minden oldalra érvényes) + főoldali panelek sorrendje --- */
+const PANEL_NAMES = { szolgaltatasok: 'Szolgáltatások', nyitvatartas: 'Nyitvatartás', 'terkep-szekcio': 'Térkép', kapcsolat: 'Kapcsolat', 'gy-ad-szekcio': 'Hirdetési panel (sötétebb kártya; alapból rejtve)' };
+const NAV_HINT = { akciok: '#akciok-szekcio', szolgaltatasok: '#szolgaltatasok', hirek: '(a hírek ablakot nyitja)', jatekok: '#jatekok', webgyogyszeresz: 'web-gyogyszeresz.html', nyitvatartas: '#nyitvatartas', terkep: '#terkep-szekcio', kapcsolat: '#kapcsolat' };
+const saveMenu = () => saveDoc('menu', S.menu);
+function readMenu() {
+  document.querySelectorAll('[data-mn]').forEach(el => { const n = S.menu.nav[+el.dataset.mn]; if (!n) return; const f = el.dataset.f; if (f === 'x') { if (el.checked) n.x = true; else delete n.x; } else n[f] = el.value.trim(); });
+  document.querySelectorAll('[data-mp]').forEach(el => { const h = S.menu.fooldal.hidden, id = el.dataset.mp, i = h.indexOf(id); if (el.checked && i < 0) h.push(id); if (!el.checked && i >= 0) h.splice(i, 1); });
+}
+V.menu = async () => {
+  const nav = S.menu.nav.map((n, i) => `<div class="item" style="flex-wrap:wrap"><b style="min-width:2em">${i + 1}.</b><input data-mn="${i}" data-f="l" value="${esc(n.l || '')}" placeholder="Felirat" style="max-width:190px"><input data-mn="${i}" data-f="h" value="${esc(n.h || '')}" placeholder="${n.c ? 'Hivatkozás (kötelező), pl. receptek.html' : 'alapértelmezett: ' + esc(NAV_HINT[n.k] || '')}" style="flex:1;min-width:200px"><label class="inl"><input type="checkbox" data-mn="${i}" data-f="x" ${n.x ? 'checked' : ''}> rejtve</label><button data-act="mn-up" data-i="${i}" ${i ? '' : 'disabled'}>↑</button><button data-act="mn-down" data-i="${i}" ${i < S.menu.nav.length - 1 ? '' : 'disabled'}>↓</button>${n.c ? `<button class="danger" data-act="mn-del" data-i="${i}">Törlés</button>` : ''}</div>`).join('');
+  const pan = S.menu.fooldal.order.map((id, i) => `<div class="item"><b style="min-width:2em">${i + 1}.</b><div class="t"><b>${esc(PANEL_NAMES[id] || id)}</b></div><label class="inl"><input type="checkbox" data-mp="${esc(id)}" ${S.menu.fooldal.hidden.includes(id) ? 'checked' : ''}> rejtve</label><button data-act="mp-up" data-i="${i}" ${i ? '' : 'disabled'}>↑</button><button data-act="mp-down" data-i="${i}" ${i < S.menu.fooldal.order.length - 1 ? '' : 'disabled'}>↓</button></div>`).join('');
+  $('#main').innerHTML = `<h2>Menü és főoldal</h2>${chgBanner('menu')}<div class="card"><h3 style="margin-top:0">Fejléc fülei (minden oldalon ugyanígy)</h3><p class="muted">A felirat és a hivatkozás átírható (üresen: az alapértelmezett hivatkozás marad), a fül elrejthető, a sorrend a nyilakkal módosítható, új fül is felvehető. A módosítás a Közzététel után jelenik meg minden oldalon.</p>${nav}<div class="row"><button class="primary" data-act="mn-save">Mentés (vázlat)</button><button data-act="mn-add">+ Új fül</button><button data-act="mn-reset">Alapértelmezett fülek visszaállítása</button></div></div>
+  <div class="card"><h3 style="margin-top:0">Főoldali panelek sorrendje</h3><p class="muted">Az „Aktuális akcióink” panel az ajtós nyitókép miatt mindig elöl marad. A többi panel sorrendje változtatható, elrejthető. A hirdetési panel (azonos a Hirdetések fül képeivel) alapból rejtett; bekapcsolva sötétebb hátterű kártyaként jelenik meg.</p>${pan}<div class="row"><button class="primary" data-act="mn-save">Mentés (vázlat)</button><button data-act="mp-reset">Alapértelmezett sorrend visszaállítása</button></div></div>`;
+};
 /* --- dokumentumtár --- */
 const DOK_KIND = { eeszt: 'EgészségAblak kártya (szöveg, gombok, linkek)', builtin: 'beépített kártya', mit: 'ellenőrző lista', file: 'letölthető fájl' };
 V.dokumentumtar = () => {
@@ -759,7 +821,8 @@ async function statsLoad() {
   let ro = null, noDaily = false; try { ro = await getDocs(collection(db, 'stat_daily')); } catch (e) { noDaily = true; }
   const ev = await evP;
   const rolls = {}; if (ro) ro.forEach(d => { try { rolls[d.id] = JSON.parse(d.data().json); } catch (e) {} });
-  const raw = {}; let n = 0; ev.forEach(d => { const x = d.data(), t = x.t.toDate(), day = ymd(t); (raw[day] = raw[day] || emptyRoll(day)); addEv(raw[day], x, t.getHours()); n++; });
+  const raw = {}; let n = 0; const seen = new Set();   // ugyanaz az eszköz ugyanabban az időpontban (10 mp-es ablak, ugyanaz az oldal/esemény) csak egyszer számít: a Google Sheet és a Firebase kettős küldése nem duplázza a látogatást
+  ev.forEach(d => { const x = d.data(), t = x.t.toDate(), day = ymd(t); const key = [x.oldal, x.esemeny, x.eszkoz, x.rendszer, x.megjelenites, x.nyelv, Math.floor(t.getTime() / 10000)].join('|'); if (seen.has(key)) return; seen.add(key); (raw[day] = raw[day] || emptyRoll(day)); addEv(raw[day], x, t.getHours()); n++; });
   const today = ymd(new Date()), writes = [];
   for (const [day, r] of Object.entries(raw)) if (!noDaily && day < today && (!rolls[day] || r.pv + sumObj(r.events) > rolls[day].pv + sumObj(rolls[day].events))) { rolls[day] = r; writes.push(setDoc(doc(db, 'stat_daily', day), { day, json: JSON.stringify(r), updatedAt: Timestamp.now() })); }
   if (raw[today]) rolls[today] = raw[today];
@@ -828,7 +891,7 @@ V.beallitasok = () => {
 };
 
 /* ---------- előzmények (verziótörténet) ---------- */
-const HTABS = { kapcsolat: 'contact', impresszum: 'impresszum', adatkezeles: 'adatkezeles', receptek: 'receptek', blog: 'blog', hirek: 'hirek', hirdetesek: 'hirdetesek', szovegek: 'szovegek', velemenyek: 'velemenyek', szinezok: 'szinezok', rendkivuli: 'rendkivuli', kartyak: 'kartyak', dokumentumtar: 'dokumentumtar' };
+const HTABS = { kapcsolat: 'contact', impresszum: 'impresszum', adatkezeles: 'adatkezeles', receptek: 'receptek', blog: 'blog', hirek: 'hirek', hirdetesek: 'hirdetesek', szovegek: 'szovegek', velemenyek: 'velemenyek', szinezok: 'szinezok', rendkivuli: 'rendkivuli', kartyak: 'kartyak', dokumentumtar: 'dokumentumtar', menu: 'menu', ai: 'ai' };
 const histBox = s => `<div class="card"><h3 style="margin-top:0">Előzmények</h3><p class="muted">Minden mentett állapot megmarad. Bármelyik megnézhető, és vázlatként visszaállítható (a weboldalon csak közzététel után látszik).</p><div class="row" style="margin-top:0"><button data-act="hist" data-s="${s}">Előzmények betöltése</button></div><div id="hist"></div><div id="hview"></div></div>`;
 function briefOf(s, o) {
   if (s === 'contact') return (o.contact && o.contact.phone || '') + ' · ' + (o.contact && o.contact.email || '');
@@ -855,6 +918,8 @@ async function applySection(k, o) {
   else if (k === 'blog') { S.blog = o.list || []; for (const b of S.blog) { b.id = b.id || uid(); if (b.pending && !(await idb.get('blog:' + b.id))) { b.pending = false; b.image = ''; } } }
   else if (k === 'hirek') { S.hirek = o.list || []; for (const h of S.hirek) { h.id = h.id || uid(); const keep = []; for (const im of h.images || []) { if (im.pend && !(await idb.get('img:' + im.ref))) continue; keep.push(im); } h.images = keep; } }
   else if (k === 'szinezok') { S.szinezok = []; for (const c of o.list || []) { if (c.pend && !(await idb.get('col:' + c.id + ':f'))) continue; S.szinezok.push(c); } }
+  else if (k === 'ai') S.ai = normAi(o);
+  else if (k === 'menu') S.menu = normMenu(o);
   else if (k === 'kartyak') { S.kartyak = normKartyak(o); for (const g of ['jatekok', 'web']) for (const c of S.kartyak[g]) { if (c.iconPend && !(await idb.get('kicon:' + c.id))) { delete c.icon; delete c.iconPend; } if (c.filePend && !(await idb.get('kfile:' + c.id))) { delete c.file; delete c.fname; delete c.filePend; c.href = ''; } } }
   else if (k === 'dokumentumtar') { S.dokumentumtar = []; for (const d of o.list || []) { if (d.pend && !(await idb.get('doc:' + d.id))) { d.pend = false; d.file = ''; } S.dokumentumtar.push(d); } S.dokumentumtar = docDefaults(S.dokumentumtar, o.v || 1); }
   else if (k === 'rendkivuli') S.rendkivuli = (o.list || []).map(x => ({ ...x, id: x.id || uid() }));
@@ -934,7 +999,7 @@ async function publish() {
         if (im.pend) { say('Hír-kép feltöltése…'); const d = await idb.get('img:' + im.ref); if (!d) { warn('„' + h.title + '” hír: egy kép elveszett – töltsd fel újra'); continue; } p = im.ref; add(p, await blob(b64(d))); }
         else { p = resolveRef(im.ref, finalFiles); if (!p) { warn('„' + h.title + '” hír: a(z) „' + im.ref + '” kép nem található a tárházban'); continue; } keep.add(p); }
         imgs.push(p); refs.push(im.ref); sz.push(im.size || 100); }
-      newsFinal.push({ title: h.title, date: h.date, text: h.text, images: imgs, refs, sizes: sz, fbUrl: h.fbUrl || '', fbLabel: h.fbLabel || '', fbHide: !!h.fbHide }); }
+      newsFinal.push({ title: h.title, date: h.date, text: h.text, images: imgs, refs, sizes: sz, fbUrl: h.fbUrl || '', fbLabel: h.fbLabel || '', fbHide: !!h.fbHide, fbEmbed: h.fbEmbed || '' }); }
     Object.keys(have).forEach(p => { if (p.startsWith('kepek/hirek/') && !keep.has(p)) entries.push({ path: p, mode: '100644', type: 'blob', sha: null }); });
     for (const c of S.szinezok) { try {
       if (c.pend) { say('Színező feltöltése…'); const f = await idb.get('col:' + c.id + ':f'), th = await idb.get('col:' + c.id + ':t'); if (!f || !th) throw new Error('a kép elveszett – töltsd fel újra'); add(c.full, await blob(b64(f))); add(c.thumb, await blob(b64(th))); }
@@ -1009,6 +1074,17 @@ document.addEventListener('click', async e => {
   if (t.dataset.tab) return go(t.dataset.tab);
   const a = t.dataset.act, id = t.dataset.id, k = t.dataset.k, i = +t.dataset.i;
   try {
+    if (a === 'ai-save') { readAi(); if (S.ai.url && !okWorkerUrl(S.ai.url)) return toast('A Worker címe https://-sel kezdődő, érvényes cím legyen.', true); await saveDoc('ai', S.ai); toast(S.ai.enabled && !S.ai.url ? 'Mentve (vázlat). Figyelem: Worker-cím nélkül az asszisztens offline módban működik.' : 'Mentve (vázlat).'); return go('ai'); }
+    if (a === 'ai-test') { readAi(); const out = $('#ai-test-out'), u = S.ai.url; if (!okWorkerUrl(u)) { out.textContent = 'Előbb adj meg érvényes https:// Worker-címet.'; return; } out.textContent = 'Tesztelés…';
+      try { const r = await fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'omit', referrerPolicy: 'no-referrer', body: JSON.stringify({ system: 'Egy mondatban, magyarul válaszolj. Válaszod JSON: {"reply":"...","followUps":[]}', history: [], message: 'Szia, működsz?' }) }); const j = await r.json(); out.textContent = r.ok && j.reply ? 'Működik ✔ Válasz: ' + j.reply : 'A Worker válaszolt, de hibával: ' + (j.error || r.status) + (r.status === 429 ? ' (üzenetszám-korlát)' : ''); }
+      catch (e) { out.textContent = 'Nem érhető el (hálózati vagy CORS-hiba). Ellenőrizd a címet, és hogy a Worker ALLOWED_ORIGINS beállítása tartalmazza az admin címét is.'; } return; }
+    if (a === 'mn-up' || a === 'mn-down') { readMenu(); move(S.menu.nav, i, i + (a === 'mn-up' ? -1 : 1)); await saveMenu(); return go('menu'); }
+    if (a === 'mp-up' || a === 'mp-down') { readMenu(); move(S.menu.fooldal.order, i, i + (a === 'mp-up' ? -1 : 1)); await saveMenu(); return go('menu'); }
+    if (a === 'mn-del') { readMenu(); S.menu.nav.splice(i, 1); await saveMenu(); return go('menu'); }
+    if (a === 'mn-add') { readMenu(); S.menu.nav.push({ k: 'n-' + uid().slice(0, 8), l: 'Új fül', h: '', c: true }); await saveMenu(); return go('menu'); }
+    if (a === 'mn-save') { readMenu(); for (const n of S.menu.nav) if (n.h && !okKHref(n.h)) return toast('Hibás hivatkozás: ' + n.h, true); await saveMenu(); toast('Mentve (vázlat).'); return go('menu'); }
+    if (a === 'mn-reset') { if (await confirmBox('Visszaállítod az alapértelmezett fejléc-füleket (felirat, hivatkozás, sorrend, rejtés)? Az újonnan felvett fülek törlődnek.', 'Igen, visszaállítás')) { S.menu.nav = JSON.parse(JSON.stringify(DEFAULT_MENU.nav)); await saveMenu(); toast('Visszaállítva (vázlat).'); go('menu'); } return; }
+    if (a === 'mp-reset') { if (await confirmBox('Visszaállítod a főoldali panelek alapértelmezett sorrendjét?', 'Igen, visszaállítás')) { S.menu.fooldal = JSON.parse(JSON.stringify(DEFAULT_MENU.fooldal)); await saveMenu(); toast('Visszaállítva (vázlat).'); go('menu'); } return; }
     if (a === 'k-new') return kartyaForm(t.dataset.g);
     if (a === 'k-edit') return kartyaForm(t.dataset.g, id);
     if (a === 'k-save') return saveKartya();
@@ -1016,7 +1092,7 @@ document.addEventListener('click', async e => {
     if (a === 'k-blk-del') { readKForm(); KF.blocks.splice(i, 1); return renderKForm(); }
     if (a === 'k-up' || a === 'k-down') { const g = t.dataset.g; move(S.kartyak[g], i, i + (a === 'k-up' ? -1 : 1)); return saveK(); }
     if (a === 'k-hide') { const c = S.kartyak[t.dataset.g].find(x => x.id === id); if (c.hidden) delete c.hidden; else c.hidden = true; return saveK(); }
-    if (a === 'k-del') { const g = t.dataset.g, c = S.kartyak[g].find(x => x.id === id);
+    if (a === 'k-del') { const g = t.dataset.g, c = S.kartyak[g].find(x => x.id === id); if (c.nodel) return toast('Ez a kártya nem törölhető, csak elrejthető.', true);
       if (await confirmBox('Biztosan törlöd ezt a kártyát: „' + c.title + '”? A törlés a közzétételkor lép életbe.' + (c.custom ? '' : ' (A beépített kártya később visszahozható.)'), 'Igen, törlés')) {
         if (c.iconPend) await idb.del('kicon:' + c.id); if (c.filePend) await idb.del('kfile:' + c.id);
         S.kartyak[g] = S.kartyak[g].filter(x => x.id !== id); if ((!c.custom || c.dflt) && !S.kartyak.removed.includes(id)) S.kartyak.removed.push(id); return saveK(); } return; }
