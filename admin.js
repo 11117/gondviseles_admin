@@ -3,9 +3,9 @@
    az admin jogosultságot a Firestore Security Rules adja (a Firebase konzolban, nem a kódban), a GitHub-token csak az admin eszközén (localStorage) van. */
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth, onAuthStateChanged, signInWithPopup, GoogleAuthProvider, signOut } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import { getFirestore, doc, getDocs, setDoc, collection, query, where, orderBy, limit, documentId, Timestamp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import { getFirestore, doc, getDocs, setDoc, deleteDoc, collection, query, where, orderBy, limit, documentId, Timestamp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import cfg from './firebase-config.js';
-import { TEXTS, DEFAULT_VEL, DEFAULT_COL, DEFAULT_CARDS, DEFAULT_DOC, DOC_FILE_DEFAULTS, DEFAULT_FILES, DEFAULT_MENU, DEFAULT_AI } from './texts-schema.js';
+import { TEXTS, DEFAULT_VEL, DEFAULT_COL, DEFAULT_CARDS, DEFAULT_DOC, DOC_FILE_DEFAULTS, DEFAULT_FILES, DEFAULT_MENU, DEFAULT_AI, DEFAULT_HIRLEVEL } from './texts-schema.js';
 const MANIFEST = {"id": "./", "name": "Gyógyszertáram – Gondviselés Gyógyszertár", "short_name": "Gyógyszertáram", "description": "Gondviselés Gyógyszertár – nyitvatartás, akciók, receptek és tünetkereső egy helyen.", "display": "standalone", "start_url": "./", "scope": "./", "lang": "hu", "dir": "ltr", "theme_color": "#1a1a1a", "background_color": "#ffffff", "categories": ["health", "medical"], "prefer_related_applications": false, "icons": [{"src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"}, {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}, {"src": "icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}]};
 const manifestFor = (set, rev) => ({ ...MANIFEST, icons: set ? [['192', '192', 'any'], ['512', '512', 'any'], ['512', '512-maskable', 'maskable']].map(([s, f, p]) => ({ src: 'ikon/' + set + '-' + f + '.png?v=' + rev, sizes: s + 'x' + s, type: 'image/png', purpose: p })) : MANIFEST.icons });
 
@@ -53,8 +53,8 @@ let published = null;  // a jelenleg közzétett content/site.js tartalma
 let meta = {}, settings = {}, tab = 'attekintes';
 const KEYS = ['contact', 'impresszum', 'adatkezeles', 'receptek', 'blog', 'hirdetesek'];
 
-const HK = ['ai', 'menu', 'contact', 'impresszum', 'adatkezeles', 'receptek', 'blog', 'hirek', 'hirdetesek', 'szovegek', 'velemenyek', 'szinezok', 'rendkivuli', 'kartyak', 'dokumentumtar'];
-const sectionObj = k => ({ contact: S.contact, impresszum: S.impresszum, adatkezeles: S.adatkezeles, receptek: { list: S.receptek }, blog: { list: S.blog.map(x => ({ ...x })) }, hirek: { list: S.hirek }, hirdetesek: { list: S.hirdetesek }, szovegek: { map: S.szovegek }, velemenyek: { list: S.velemenyek }, szinezok: { list: S.szinezok }, rendkivuli: { list: S.rendkivuli }, kartyak: S.kartyak, menu: S.menu, ai: S.ai, dokumentumtar: { list: S.dokumentumtar, v: 2 } })[k];
+const HK = ['hirlevel', 'ai', 'menu', 'contact', 'impresszum', 'adatkezeles', 'receptek', 'blog', 'hirek', 'hirdetesek', 'szovegek', 'velemenyek', 'szinezok', 'rendkivuli', 'kartyak', 'dokumentumtar'];
+const sectionObj = k => ({ contact: S.contact, impresszum: S.impresszum, adatkezeles: S.adatkezeles, receptek: { list: S.receptek }, blog: { list: S.blog.map(x => ({ ...x })) }, hirek: { list: S.hirek }, hirdetesek: { list: S.hirdetesek }, szovegek: { map: S.szovegek }, velemenyek: { list: S.velemenyek }, szinezok: { list: S.szinezok }, rendkivuli: { list: S.rendkivuli }, kartyak: S.kartyak, menu: S.menu, ai: S.ai, hirlevel: S.hirlevel, dokumentumtar: { list: S.dokumentumtar, v: 2 } })[k];
 const baseJson = {}, lastHist = {}; let histOK = true, HIST = [];
 const fmtMs = ms => new Date(ms).toLocaleString('hu-HU');
 async function histList(section, n) {
@@ -92,6 +92,13 @@ async function fetchPublished() {
   }
   return null;
 }
+function normHirlevel(x) {
+  const D = JSON.parse(JSON.stringify(DEFAULT_HIRLEVEL)), o = (x && typeof x === 'object') ? x : {}, c = (o.camp && typeof o.camp === 'object') ? o.camp : {};
+  const blocks = [0, 1, 2].map(i => ({ ...D.camp.blocks[i], ...(((c.blocks || [])[i]) || {}) }));
+  return { enabled: !!o.enabled, from: String(o.from || '').trim().slice(0, 120), title: String(o.title || D.title).slice(0, 60), text: String(o.text || D.text).slice(0, 300), consent: String(o.consent || D.consent).slice(0, 600), ver: parseInt(o.ver, 10) || 1,
+    camp: { tpl: ['zold', 'akcio', 'elegans', 'sotet'].includes(c.tpl) ? c.tpl : 'zold', subject: String(c.subject || '').slice(0, 150), pre: String(c.pre || '').slice(0, 200), head: String(c.head || '').slice(0, 150), intro: String(c.intro || '').slice(0, 2000), blocks, cta: { l: String((c.cta || {}).l || '').slice(0, 60), u: String((c.cta || {}).u || '').slice(0, 400) }, sign: String(c.sign === undefined ? D.camp.sign : c.sign).slice(0, 400) } };
+}
+const pubHirlevel = () => { const h = normHirlevel(S.hirlevel); return { enabled: h.enabled, title: h.title, text: h.text, consent: h.consent, ver: h.ver, fb: { projectId: cfg.projectId, apiKey: cfg.apiKey } }; };
 function normAi(x) {
   const D = DEFAULT_AI, o = (x && typeof x === 'object') ? x : {};
   return { enabled: !!o.enabled, url: String(o.url || D.url).trim().slice(0, 300), welcome: String(o.welcome || '').slice(0, 300), extra: String(o.extra || '').slice(0, 1500), qa: String(o.qa || '').slice(0, 20000) };
@@ -114,7 +121,7 @@ function fromPub(P) {
   return {
     contact: { contact: P.contact || { phone: '', email: '', address: '', facebook: '', instagram: '' }, hours: P.hours || [0, 1, 2, 3, 4, 5, 6].map(d => ({ d, s: [] })) },
     impresszum: P.impresszum || { html: '', date: huDate() }, adatkezeles: P.adatkezeles || { html: '', date: huDate() },
-    kartyak: normKartyak(P.kartyak), menu: normMenu(P.menu), ai: normAi(P.ai), dokumentumtar: docDefaults(JSON.parse(JSON.stringify(P.dokumentumtar || DEFAULT_DOC)), P.dokumentumtar ? (P.dokumentumtarV || 1) : 2),
+    kartyak: normKartyak(P.kartyak), menu: normMenu(P.menu), ai: normAi(P.ai), hirlevel: normHirlevel(P.hirlevel), dokumentumtar: docDefaults(JSON.parse(JSON.stringify(P.dokumentumtar || DEFAULT_DOC)), P.dokumentumtar ? (P.dokumentumtarV || 1) : 2),
     rendkivuli: (P.rendkivuli || []).map(x => ({ id: uid(), title: excTitle(x), ...x })), szinezok: (P.szinezok || DEFAULT_COL).map(c => ({ ...c })), szovegek: P.szovegek || {}, velemenyek: (P.velemenyek || DEFAULT_VEL).map(v => ({ id: uid(), title: v.text, stars: v.stars || 5, source: v.source || 'Google-értékelés' })),
     hirek: (P.hirek || []).map(h => ({ id: uid(), title: h.title || '', date: h.date || '', text: h.text || '', images: (h.refs || h.images || []).map((r, i) => ({ ref: String(r), size: ((h.sizes || [])[i]) || 100 })), fbUrl: h.fbUrl || '', fbLabel: h.fbLabel || '', fbHide: !!h.fbHide, fbEmbed: h.fbEmbed || '' })),
     receptek: (P.receptek || []).map(r => ({ id: uid(), ...r })), blog: (P.blog || []).map(b => ({ id: uid(), ...b })),
@@ -133,6 +140,7 @@ async function loadAll() {
   meta = m.meta || { cookieVersion: (P.cookieVersion || 1), stats: P.stats || { mode: 'apps-script' }, publishedHash: '' };
   S.menu = (m.menu && m.menu.nav) ? normMenu(m.menu) : D.menu;
   S.ai = (m.ai && typeof m.ai === 'object' && 'enabled' in m.ai) ? normAi(m.ai) : D.ai;
+  S.hirlevel = (m.hirlevel && typeof m.hirlevel === 'object' && 'enabled' in m.hirlevel) ? normHirlevel(m.hirlevel) : D.hirlevel;
   HK.forEach(k => baseJson[k] = JSON.stringify(sectionObj(k)));
   // automatikus szinkron az élő oldallal
   syncState = '';
@@ -156,7 +164,7 @@ async function adoptPublished(P) {
   meta.cookieVersion = P.cookieVersion || 1; meta.stats = P.stats || { mode: 'apps-script' };
   for (const a of S.hirdetesek) await idb.del('ad:' + a.id);
   meta.publishedHash = draftHash(); meta.publishedRev = P.rev || 0; syncState = '';
-  await Promise.all([saveDoc('contact', S.contact), saveDoc('impresszum', S.impresszum), saveDoc('adatkezeles', S.adatkezeles), saveDoc('receptek', { list: S.receptek }), saveDoc('blog', { list: S.blog }), saveDoc('hirek', { list: S.hirek }), saveDoc('szovegek', { map: S.szovegek }), saveDoc('szinezok', { list: S.szinezok }), saveDoc('rendkivuli', { list: S.rendkivuli }), saveDoc('kartyak', S.kartyak), saveDoc('menu', S.menu), saveDoc('ai', S.ai), saveDoc('dokumentumtar', { list: S.dokumentumtar, v: 2 }), saveDoc('velemenyek', { list: S.velemenyek }), saveDoc('hirdetesek', { list: S.hirdetesek }), saveDoc('meta', meta)]);
+  await Promise.all([saveDoc('contact', S.contact), saveDoc('impresszum', S.impresszum), saveDoc('adatkezeles', S.adatkezeles), saveDoc('receptek', { list: S.receptek }), saveDoc('blog', { list: S.blog }), saveDoc('hirek', { list: S.hirek }), saveDoc('szovegek', { map: S.szovegek }), saveDoc('szinezok', { list: S.szinezok }), saveDoc('rendkivuli', { list: S.rendkivuli }), saveDoc('kartyak', S.kartyak), saveDoc('menu', S.menu), saveDoc('ai', S.ai), saveDoc('hirlevel', S.hirlevel), saveDoc('dokumentumtar', { list: S.dokumentumtar, v: 2 }), saveDoc('velemenyek', { list: S.velemenyek }), saveDoc('hirdetesek', { list: S.hirdetesek }), saveDoc('meta', meta)]);
 }
 
 /* ---------- a közzétett tartalom összeállítása ---------- */
@@ -180,7 +188,7 @@ function buildPublic(adFinal, blogFinal, newsFinal) {
     receptek: S.receptek.map(({ id, ...r }) => r), blog: blogFinal || S.blog.map(b => ({ title: b.title, date: b.date, body: b.body, image: b.image || '', imageAlt: b.imageAlt || '', imageSize: b.imageSize || 100 })),
     hirek: newsFinal || S.hirek.map(h => pubNews(h)),
     rendkivuli: S.rendkivuli.map(({ id, title, ...r }) => r), szinezok: S.szinezok.filter(c => !PUBSKIP.col.has(c.id)).map(c => ({ id: c.id, title: c.title, full: c.full, thumb: c.thumb })), szovegek: S.szovegek, velemenyek: S.velemenyek.map(v => ({ text: v.title, stars: v.stars || 5, source: v.source || 'Google-értékelés' })), pwa: { def: !!S.pwa.def && !PUBSKIP.pwa.has('def'), android: !!S.pwa.android && !PUBSKIP.pwa.has('android'), ios: !!S.pwa.ios && !PUBSKIP.pwa.has('ios') },
-    kartyak: pubKartyak(), menu: S.menu, ai: normAi(S.ai), dokumentumtar: S.dokumentumtar.filter(d => !(d.kind === 'file' && PUBSKIP.dok.has(d.id))).map(({ pend, ...r }) => PUBSKIP.dok.has(r.id) ? { ...r, file: '', fname: '', label: undefined } : r), dokumentumtarV: 2,
+    kartyak: pubKartyak(), menu: S.menu, ai: normAi(S.ai), hirlevel: pubHirlevel(), dokumentumtar: S.dokumentumtar.filter(d => !(d.kind === 'file' && PUBSKIP.dok.has(d.id))).map(({ pend, ...r }) => PUBSKIP.dok.has(r.id) ? { ...r, file: '', fname: '', label: undefined } : r), dokumentumtarV: 2,
     hirdetesek: adFinal || S.hirdetesek.map(a => ({ src: a.file ? 'hirdetesek/' + a.file : '', href: a.href || '', alt: a.alt || '', from: a.from || '', to: a.to || '', newTab: !!a.newTab })),
     stats: meta.stats || { mode: 'apps-script' } };
 }
@@ -211,6 +219,7 @@ function diff() {
   if (canon(S.szovegek || {}) !== canon(P.szovegek || {})) add('szovegek', 'módosítva', 'Főoldal szövegei');
   ld('velemenyek', 'Vélemény', S.velemenyek, P.velemenyek || DEFAULT_VEL, x => x.title || x.text, v => ({ text: v.title || v.text, stars: v.stars || 5, source: v.source || 'Google-értékelés' }));
   { const pw = P.pwa || {}; if (['def', 'android', 'ios'].some(s => !!S.pwa[s] !== !!pw[s] || (S.pwa.pend || {})[s])) add('pwa', 'módosítva', 'Alkalmazás-ikon'); }
+  { const pp = normHirlevel(P.hirlevel), cur = normHirlevel(S.hirlevel); const f = h => ({ e: h.enabled, t: h.title, x: h.text, c: h.consent, v: h.ver }); if (canon(f(cur)) !== canon(f(pp))) add('hirlevel', 'módosítva', 'Hírlevél-feliratkozási panel'); }
   if (canon(normAi(S.ai)) !== canon(normAi(P.ai))) add('ai', 'módosítva', 'AI asszisztens beállításai');
   if (canon(S.menu) !== canon(normMenu(P.menu))) add('menu', 'módosítva', 'Menü és főoldali panelek');
   if (canon(S.kartyak) !== canon(normKartyak(P.kartyak))) add('kartyak', 'módosítva', 'Kártyák (szöveg, sorrend, ikon, elrejtés, új/törölt kártya)');
@@ -286,7 +295,7 @@ function renderPng(img, max) {                    // átlátszó hátterű PNG, 
 }
 
 /* ---------- nézetek ---------- */
-const TABS = [['attekintes', 'Áttekintés / Közzététel'], ['kapcsolat', 'Kapcsolat és nyitvatartás'], ['rendkivuli', 'Rendkívüli nyitvatartás'], ['impresszum', 'Impresszum'], ['adatkezeles', 'Adatkezelés és süti'], ['receptek', 'Receptek'], ['blog', 'Blog'], ['hirek', 'Hírek'], ['szovegek', 'Főoldal szövegei'], ['velemenyek', 'Vélemények'], ['szinezok', 'Színezők'], ['kartyak', 'Kártyák (játékok, web gyógyszerész)'], ['menu', 'Menü és főoldal'], ['ai', 'AI asszisztens'], ['dokumentumtar', 'Dokumentumtár'], ['hirdetesek', 'Hirdetések'], ['statisztika', 'Statisztika'], ['pwa', 'Alkalmazás-ikon'], ['beallitasok', 'Beállítások']];
+const TABS = [['attekintes', 'Áttekintés / Közzététel'], ['kapcsolat', 'Kapcsolat és nyitvatartás'], ['rendkivuli', 'Rendkívüli nyitvatartás'], ['impresszum', 'Impresszum'], ['adatkezeles', 'Adatkezelés és süti'], ['receptek', 'Receptek'], ['blog', 'Blog'], ['hirek', 'Hírek'], ['szovegek', 'Főoldal szövegei'], ['velemenyek', 'Vélemények'], ['szinezok', 'Színezők'], ['kartyak', 'Kártyák (játékok, web gyógyszerész)'], ['menu', 'Menü és főoldal'], ['ai', 'AI asszisztens'], ['hirlevel', 'Hírlevél'], ['dokumentumtar', 'Dokumentumtár'], ['hirdetesek', 'Hirdetések'], ['statisztika', 'Statisztika'], ['pwa', 'Alkalmazás-ikon'], ['beallitasok', 'Beállítások']];
 function renderTabs() { $('#tabs').innerHTML = TABS.map(([k, n]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${n}${DF.tabs[k] ? `<span class="chg">${DF.tabs[k]}</span>` : ''}</button>`).join(''); }
 const V = {};
 async function go(t) { tab = t; DF = diff(); renderTabs(); $('#main').innerHTML = ''; await V[t](); if (HTABS[t] && tab === t) $('#main').insertAdjacentHTML('beforeend', histBox(HTABS[t])); pubState(); window.scrollTo(0, 0); }
@@ -494,6 +503,19 @@ service cloud.firestore {
       allow update: if false;
     }
 
+    // Hírlevél-feliratkozók: a látogató CSAK létrehozhat (a saját címével) és törölhet (leiratkozás; a dokumentum azonosítója az e-mail-cím SHA-256 kivonata); olvasni/módosítani csak az admin.
+    match /subscribers/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['email','ts','ver','src'])
+                    && request.resource.data.keys().hasAll(['email','ts'])
+                    && request.resource.data.email is string && request.resource.data.email.size() < 121
+                    && request.resource.data.email.matches('^[^@ ]+@[^@ ]+[.][^@ ]+$')
+                    && request.resource.data.ts is timestamp
+                    && request.resource.data.ts > request.time - duration.value(2, 'h')
+                    && request.resource.data.ts < request.time + duration.value(2, 'h');
+      allow delete: if true;
+      allow read, update: if isAdmin();
+    }
+
     // Napi összesítők (a nyers mérési napló 90 nap után törlődik, az összesítők megmaradnak): csak az admin.
     match /stat_daily/{day} {
       allow read, write: if isAdmin();
@@ -631,6 +653,106 @@ document.addEventListener('change', async e => {
 
 
 
+/* --- Hírlevél: feliratkozók, sablonok (táblázatos, e-mail-biztos HTML), küldés Gmailből / másolás --- */
+const NL_TPL = { zold: 'Üzleti – zöld', akcio: 'Akció – hero', elegans: 'Elegáns – minimál', sotet: 'Prémium – sötét' };
+let NLSUBS = [];
+const nlX = s => esc(s || '').replace(/\n/g, '<br>');
+const nlOkUrl = u => /^https:\/\/[^\s"'<>]+$/i.test(String(u || '').trim());
+function nlCtx() { const c = (S.contact && S.contact.contact) || {}, h = normHirlevel(S.hirlevel); return { base: siteBase(), from: h.from || c.email || '', phone: c.phone || '', address: c.address || '' }; }
+function nlHtml(camp, x) {
+  const TH = {
+    zold: { bg: '#eef3ef', card: '#ffffff', hd: '#1b4d3e', hdt: '#ffffff', ac: '#2E7D32', ti: '#15384e', tx: '#334155', bt: '#2E7D32', btt: '#ffffff', mu: '#7a8791', ft: '#f4f7f5', fo: "'Segoe UI',Arial,Helvetica,sans-serif", hf: "'Segoe UI',Arial,Helvetica,sans-serif", hero: 'band', blk: 'bar', pill: true },
+    akcio: { bg: '#e9f3ec', card: '#ffffff', hd: '#2E7D32', hdt: '#ffffff', ac: '#1f9d62', ti: '#15384e', tx: '#334155', bt: '#f5b400', btt: '#1c2b1f', mu: '#7a8791', ft: '#f4f7f5', fo: "'Segoe UI',Arial,Helvetica,sans-serif", hf: "'Segoe UI',Arial,Helvetica,sans-serif", hero: 'grad', blk: 'card', pill: true },
+    elegans: { bg: '#f6f4ef', card: '#ffffff', hd: '#ffffff', hdt: '#1b4d3e', ac: '#b8893a', ti: '#1b4d3e', tx: '#3b4650', bt: '#ffffff', btt: '#1b4d3e', mu: '#8a8f94', ft: '#ffffff', fo: "Georgia,'Times New Roman',serif", hf: "Georgia,'Times New Roman',serif", hero: 'center', blk: 'line', pill: false },
+    sotet: { bg: '#0b1f19', card: '#12332a', hd: '#0f2a22', hdt: '#ffffff', ac: '#d4af37', ti: '#ffffff', tx: '#d5e2db', bt: '#d4af37', btt: '#10261f', mu: '#8fa89c', ft: '#0f2a22', fo: "'Segoe UI',Arial,Helvetica,sans-serif", hf: "Georgia,'Times New Roman',serif", hero: 'dark', blk: 'num', pill: true }
+  };
+  const t = TH[camp.tpl] || TH.zold, W = 600, logo = x.base + 'icon-192.png';
+  const rad = t.pill ? '999px' : '2px', pad = 'padding:0 36px;';
+  const btn = (l, u, solid) => (!l || !nlOkUrl(u)) ? '' : '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:' + (solid ? '8px 0 0' : '12px 0 0') + ';"><tr><td align="center" bgcolor="' + (solid ? t.bt : 'transparent') + '" style="border-radius:' + rad + ';' + (camp.tpl === 'elegans' ? 'border:1.5px solid ' + t.ti + ';' : '') + '"><a href="' + esc(u.trim()) + '" target="_blank" style="display:inline-block;padding:' + (solid ? '15px 34px' : '10px 22px') + ';font-family:' + t.fo + ';font-size:' + (solid ? '16' : '14') + 'px;font-weight:700;color:' + (solid ? t.btt : t.ac) + ';text-decoration:none;border-radius:' + rad + ';' + (solid ? '' : 'border:1.5px solid ' + t.ac + ';') + '">' + esc(l) + '</a></td></tr></table>';
+  let rows = '';
+  const head = camp.head || 'Hírlevelünk', sub = camp.subject || head;
+  const brand = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding:' + (t.hero === 'center' ? '28px 36px 6px' : '20px 36px') + ';' + (t.hero === 'center' || t.hero === 'dark' ? 'text-align:center;' : '') + '"><img src="' + esc(logo) + '" width="44" height="44" alt="" style="vertical-align:middle;border-radius:50%;border:0;"> <span style="vertical-align:middle;font-family:' + t.hf + ';font-size:17px;font-weight:700;letter-spacing:.02em;color:' + t.hdt + ';margin-left:8px;">Gondviselés Gyógyszertár</span></td></tr></table>';
+  if (t.hero === 'band') rows += '<tr><td bgcolor="' + t.hd + '">' + brand + '</td></tr><tr><td bgcolor="#f3f8f4" style="padding:34px 36px 8px;"><div style="font-family:' + t.hf + ';font-size:30px;line-height:1.2;font-weight:800;color:' + t.ti + ';">' + nlX(head) + '</div></td></tr>';
+  else if (t.hero === 'grad') rows += '<tr><td bgcolor="' + t.hd + '" style="background-image:linear-gradient(135deg,#2E7D32 0%,#1f9d62 100%);">' + brand + '<div style="padding:10px 36px 38px;font-family:' + t.hf + ';font-size:34px;line-height:1.15;font-weight:800;color:#ffffff;">' + nlX(head) + '</div></td></tr>';
+  else if (t.hero === 'center') rows += '<tr><td bgcolor="' + t.hd + '" align="center" style="border-top:4px solid ' + t.ac + ';">' + brand + '</td></tr><tr><td align="center" style="padding:30px 36px 6px;"><div style="font-family:' + t.hf + ';font-size:32px;line-height:1.2;font-weight:400;color:' + t.ti + ';">' + nlX(head) + '</div><div style="width:56px;height:2px;background:' + t.ac + ';margin:16px auto 0;font-size:0;line-height:0;">&nbsp;</div></td></tr>';
+  else rows += '<tr><td bgcolor="' + t.hd + '" style="border-bottom:3px solid ' + t.ac + ';">' + brand + '</td></tr><tr><td style="padding:34px 36px 6px;text-align:center;"><div style="font-family:' + t.hf + ';font-size:32px;line-height:1.2;font-weight:400;color:' + t.ac + ';">' + nlX(head) + '</div></td></tr>';
+  if (camp.intro) rows += '<tr><td style="padding:16px 36px 8px;font-family:' + t.fo + ';font-size:16px;line-height:1.65;color:' + t.tx + ';' + (t.hero === 'center' || t.hero === 'dark' ? 'text-align:center;' : '') + '">' + nlX(camp.intro) + '</td></tr>';
+  (camp.blocks || []).forEach((b, i) => {
+    if (!(b.t || b.x || b.i)) return;
+    const img = nlOkUrl(b.i) ? '<img src="' + esc(b.i.trim()) + '" width="' + (W - 72) + '" alt="" style="display:block;width:100%;height:auto;border:0;border-radius:' + (t.blk === 'card' ? '12px' : '4px') + ';margin:0 0 14px;">' : '';
+    const ttl = b.t ? '<div style="font-family:' + t.hf + ';font-size:20px;line-height:1.3;font-weight:' + (camp.tpl === 'elegans' ? '400' : '800') + ';color:' + t.ti + ';' + (t.blk === 'line' ? 'text-align:center;' : '') + '">' + nlX(b.t) + '</div>' : '';
+    const txt = b.x ? '<div style="font-family:' + t.fo + ';font-size:15px;line-height:1.65;color:' + t.tx + ';margin-top:6px;' + (t.blk === 'line' ? 'text-align:center;' : '') + '">' + nlX(b.x) + '</div>' : '';
+    const bb = btn(b.b, b.u, false);
+    const inner = img + ttl + txt + bb;
+    if (t.blk === 'bar') rows += '<tr><td style="padding:14px 36px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="' + t.ac + '" width="4" style="font-size:0;line-height:0;">&nbsp;</td><td bgcolor="#f6faf7" style="padding:18px 20px;">' + inner + '</td></tr></table></td></tr>';
+    else if (t.blk === 'card') rows += '<tr><td style="padding:12px 36px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid #dbe8e0;border-radius:14px;"><tr><td style="padding:20px 22px;"><div style="font-family:' + t.hf + ';font-size:12px;font-weight:800;letter-spacing:.14em;color:' + t.ac + ';margin-bottom:6px;">' + String(i + 1).padStart(2, '0') + '</div>' + inner + '</td></tr></table></td></tr>';
+    else if (t.blk === 'line') rows += '<tr><td style="padding:20px 36px 4px;"><div style="border-top:1px solid #e5dfd2;padding-top:22px;">' + inner + '</div></td></tr>';
+    else rows += '<tr><td style="padding:14px 36px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td width="56" valign="top" style="font-family:' + t.hf + ';font-size:30px;color:' + t.ac + ';">' + String(i + 1).padStart(2, '0') + '</td><td style="padding-left:6px;">' + inner + '</td></tr></table></td></tr>';
+  });
+  const cta = btn(camp.cta && camp.cta.l, camp.cta && camp.cta.u, true);
+  if (cta) rows += '<tr><td align="center" style="padding:22px 36px 12px;">' + cta + '</td></tr>';
+  if (camp.sign) rows += '<tr><td style="padding:16px 36px 26px;font-family:' + t.fo + ';font-size:15px;line-height:1.6;color:' + t.tx + ';' + (t.hero === 'center' || t.hero === 'dark' ? 'text-align:center;' : '') + '">' + nlX(camp.sign) + '</td></tr>';
+  const unsub = x.base + 'index.html?leiratkozas=1#hirlevel', priv = x.base + 'adatkezeles.html#hirlevel';
+  rows += '<tr><td bgcolor="' + t.ft + '" style="padding:22px 36px;font-family:' + t.fo + ';font-size:12px;line-height:1.6;color:' + t.mu + ';text-align:center;border-top:1px solid ' + (camp.tpl === 'sotet' ? '#1d4a3d' : '#e3ebe5') + ';"><b>Gondviselés Gyógyszertár</b><br>' + esc(x.address) + (x.phone ? ' · ' + esc(x.phone) : '') + (x.from ? '<br>' + esc(x.from) : '') + '<br><br>Ezt a levelet azért kapja, mert feliratkozott a hírlevelünkre. A levél gazdasági reklámot is tartalmazhat.<br><a href="' + esc(unsub) + '" style="color:' + t.ac + ';">Leiratkozás</a> · <a href="' + esc(priv) + '" style="color:' + t.ac + ';">Adatkezelési tájékoztató</a><br>Leiratkozhat úgy is, hogy erre a levélre „Leiratkozás” tárggyal válaszol.</td></tr>';
+  return '<!doctype html><html lang="hu"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(sub) + '</title></head><body style="margin:0;padding:0;background:' + t.bg + ';"><div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">' + esc(camp.pre || '') + '</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="' + t.bg + '"><tr><td align="center" style="padding:24px 10px;"><table role="presentation" width="' + W + '" cellpadding="0" cellspacing="0" border="0" bgcolor="' + t.card + '" style="width:100%;max-width:' + W + 'px;background:' + t.card + ';border-radius:' + (t.pill ? '18px' : '2px') + ';overflow:hidden;">' + rows + '</table></td></tr></table></body></html>';
+}
+function nlText(camp, x) {
+  const L = [camp.head || ''];
+  if (camp.intro) L.push('', camp.intro);
+  (camp.blocks || []).forEach(b => { if (b.t || b.x) { L.push('', (b.t || '').toUpperCase(), b.x || ''); if (nlOkUrl(b.u)) L.push((b.b || 'Részletek') + ': ' + b.u); } });
+  if (camp.cta && nlOkUrl(camp.cta.u)) L.push('', (camp.cta.l || 'Tovább') + ': ' + camp.cta.u);
+  if (camp.sign) L.push('', camp.sign);
+  L.push('', '--', 'Gondviselés Gyógyszertár · ' + x.address + (x.phone ? ' · ' + x.phone : ''), 'Leiratkozás: ' + x.base + 'index.html?leiratkozas=1#hirlevel (vagy válaszoljon „Leiratkozás” tárggyal)');
+  return L.join('\n');
+}
+async function copyRich(html, text) {
+  try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]); return true; }
+  catch (e) { try { const d = document.createElement('div'); d.contentEditable = 'true'; d.style.cssText = 'position:fixed;left:-9999px;top:0;background:#fff'; d.innerHTML = html.replace(/^[\s\S]*?<body[^>]*>/i, '').replace(/<\/body>[\s\S]*$/i, ''); document.body.appendChild(d); const r = document.createRange(); r.selectNodeContents(d); const s = getSelection(); s.removeAllRanges(); s.addRange(r); const ok = document.execCommand('copy'); s.removeAllRanges(); d.remove(); return ok; } catch (e2) { return false; } }
+}
+function readNl() {
+  if (!$('#nl-subject')) return;
+  const h = S.hirlevel, c = h.camp;
+  if ($('#nl-en')) { h.enabled = $('#nl-en').checked; h.from = $('#nl-from').value.trim(); h.title = $('#nl-title').value.trim() || h.title; h.text = $('#nl-text').value.trim() || h.text; const nc = $('#nl-consent').value.trim() || h.consent; if (nc !== h.consent) { h.consent = nc; h.ver = (parseInt(h.ver, 10) || 1) + 1; } }
+  c.tpl = $('#nl-tpl').value; c.subject = $('#nl-subject').value.trim(); c.pre = $('#nl-pre').value.trim(); c.head = $('#nl-head').value.trim(); c.intro = $('#nl-intro').value.trim(); c.sign = $('#nl-sign').value.trim();
+  c.cta = { l: $('#nl-ctal').value.trim(), u: $('#nl-ctau').value.trim() };
+  c.blocks = [0, 1, 2].map(i => ({ t: $('#nl-bt' + i).value.trim(), x: $('#nl-bx' + i).value.trim(), i: $('#nl-bi' + i).value.trim(), b: $('#nl-bb' + i).value.trim(), u: $('#nl-bu' + i).value.trim() }));
+}
+function nlPreview() { readNl(); const f = $('#nl-prev'); if (f) f.srcdoc = nlHtml(S.hirlevel.camp, nlCtx()); }
+let nlTimer = null; document.addEventListener('input', e => { if (e.target.closest && e.target.closest('#nl-builder')) { clearTimeout(nlTimer); nlTimer = setTimeout(nlPreview, 350); } });
+async function nlLoadSubs() {
+  const snap = await getDocs(collection(db, 'subscribers')); NLSUBS = [];
+  snap.forEach(d => { const x = d.data(); NLSUBS.push({ id: d.id, email: x.email || '', ts: x.ts && x.ts.toDate ? x.ts.toDate() : null }); });
+  NLSUBS.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+}
+function nlSubsHtml() {
+  if (!NLSUBS.length) return '<p class="muted">Még nincs betöltött / nincs feliratkozó. A „Feliratkozók betöltése” gombbal kérd le a listát.</p>';
+  return '<p><b>' + NLSUBS.length + '</b> feliratkozó</p><div style="max-height:260px;overflow:auto">' + NLSUBS.map(s => '<div class="item"><div class="t"><b>' + esc(s.email) + '</b><small>' + (s.ts ? s.ts.toLocaleString('hu-HU') : '') + '</small></div><button class="danger" data-act="nl-del" data-id="' + esc(s.id) + '">Törlés</button></div>').join('') + '</div>';
+}
+V.hirlevel = async () => {
+  const h = S.hirlevel, c = h.camp, x = nlCtx();
+  $('#main').innerHTML = `<h2>Hírlevél</h2>${chgBanner('hirlevel')}
+  <div class="card"><h3 style="margin-top:0">Feliratkozási panel és beállítások</h3>
+  <label class="inl"><input type="checkbox" id="nl-en" ${h.enabled ? 'checked' : ''}> <b>A hírlevél-feliratkozási panel be van kapcsolva</b> (a főoldalon jelenik meg a Kapcsolat panel előtt; az adatkezelési tájékoztató automatikusan kiegészül a hírlevél-fejezettel)</label>
+  <label>Feladó e-mail-cím (üresen: a Kapcsolat szekcióban megadott cím: <b>${esc((S.contact.contact || {}).email || '–')}</b>)</label><input id="nl-from" value="${esc(h.from)}" placeholder="${esc((S.contact.contact || {}).email || '')}">
+  <label>Panel címe</label><input id="nl-title" value="${esc(h.title)}"><label>Panel szövege</label><textarea id="nl-text" style="min-height:60px">${esc(h.text)}</textarea>
+  <label>Hozzájárulási nyilatkozat (módosításkor új verzió jön létre)</label><textarea id="nl-consent" style="min-height:80px">${esc(h.consent)}</textarea>
+  <p class="muted">A feliratkozók a Firestore „subscribers” gyűjteményébe kerülnek (csak létrehozás és a saját cím törlése engedélyezett a látogatónak). <b>Ehhez a Beállítások fülön másold be az új Firestore-szabályt</b> (a „Szabályok másolása” gombbal), és tedd közzé a Firebase konzolban.</p></div>
+  <div class="card"><h3 style="margin-top:0">Feliratkozók</h3><div class="row"><button data-act="nl-load">Feliratkozók betöltése</button><button data-act="nl-copyemails">Címek másolása (vesszővel)</button><button data-act="nl-csv">CSV letöltése</button></div><div id="nl-subs">${nlSubsHtml()}</div></div>
+  <div class="card" id="nl-builder"><h3 style="margin-top:0">Hírlevél szerkesztő és sablonok</h3>
+  <label>Sablon</label><select id="nl-tpl">${Object.entries(NL_TPL).map(([k, v]) => `<option value="${k}" ${k === c.tpl ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
+  <label>Tárgy</label><input id="nl-subject" value="${esc(c.subject)}"><label>Előnézeti szöveg (a tárgy mellett látszik)</label><input id="nl-pre" value="${esc(c.pre)}">
+  <label>Főcím</label><input id="nl-head" value="${esc(c.head)}"><label>Bevezető</label><textarea id="nl-intro" style="min-height:80px">${esc(c.intro)}</textarea>
+  ${[0, 1, 2].map(i => `<div class="card" style="background:#f7f9fb"><b>${i + 1}. tartalmi blokk (üresen hagyható)</b><label>Cím</label><input id="nl-bt${i}" value="${esc(c.blocks[i].t)}"><label>Szöveg</label><textarea id="nl-bx${i}" style="min-height:70px">${esc(c.blocks[i].x)}</textarea><label>Kép webcíme (https://…, nem kötelező)</label><input id="nl-bi${i}" value="${esc(c.blocks[i].i)}"><label>Gomb felirata / címe (nem kötelező)</label><div class="row"><input id="nl-bb${i}" value="${esc(c.blocks[i].b)}" placeholder="Részletek"><input id="nl-bu${i}" value="${esc(c.blocks[i].u)}" placeholder="https://"></div></div>`).join('')}
+  <label>Fő gomb felirata és címe</label><div class="row"><input id="nl-ctal" value="${esc(c.cta.l)}" placeholder="Megnézem az akciókat"><input id="nl-ctau" value="${esc(c.cta.u)}" placeholder="https://"></div>
+  <label>Aláírás</label><textarea id="nl-sign" style="min-height:60px">${esc(c.sign)}</textarea>
+  <div class="row"><button data-act="nl-save" class="primary">Mentés (vázlat)</button></div>
+  <h3>Előnézet</h3><iframe id="nl-prev" title="Hírlevél előnézet" style="width:100%;height:640px;border:1px solid #d6e2d9;border-radius:12px;background:#fff" sandbox></iframe>
+  <h3>Küldés / kimásolás</h3>
+  <div class="row"><button class="primary" data-act="nl-gmail">Megnyitás Gmailben (címzettek: rejtett másolat)</button><button data-act="nl-copyrich">Formázott levél másolása</button><button data-act="nl-html">HTML-kód másolása</button><button data-act="nl-dlhtml">HTML letöltése</button><button data-act="nl-txt">Szöveges változat másolása</button></div>
+  <p class="muted"><b>Így küldd:</b> 1) a „Megnyitás Gmailben” gomb a formázott levelet a vágólapra teszi, és megnyit egy új Gmail-levelet kitöltött tárggyal és a feliratkozók rejtett másolatban (BCC); 2) a levél törzsébe illeszd be (Ctrl+V / ⌘V); 3) ellenőrizd, és küldd el. A feladó a Gmail-fiókod: ha a hírlevél címe más (<b>${esc(x.from || '–')}</b>), állítsd be a Gmailben a „Küldés másként” címet. Ingyenes Gmail-fiókból naponta legfeljebb kb. 500 címzettnek lehet küldeni. Ha a megnyitás nem működne, használd a „Formázott levél másolása” gombot, vagy a HTML-kódot / letöltést.</p></div>`;
+  nlPreview();
+};
+
 /* --- AI asszisztens (Cloudflare Worker + Gemini) beállításai --- */
 const okWorkerUrl = u => /^https:\/\/[A-Za-z0-9.-]+(:\d+)?(\/[A-Za-z0-9_.\-\/%?=&]*)?$/.test(String(u || '').trim());
 function readAi() {
@@ -652,7 +774,7 @@ V.ai = async () => {
   <div class="card"><h3 style="margin-top:0">Fontos tudnivalók</h3><ul><li>A tudásbázist az asszisztens futás közben építi a weboldal <b>nyilvános fájljaiból</b> (közzétett tartalom, az oldalak szövege, a fenti kérdés–válasz lista). A tünetkereső és a játékok tartalmából nem válaszol.</li><li>Egészségügyi kérdésre, személyes adatot tartalmazó üzenetre a böngésző szűrője nem küldi el az üzenetet, hanem figyelmeztet.</li><li>Az első használat előtt a látogató elfogadja az AI-tájékoztatót (hozzájárulás). A bekapcsolással az adatkezelési tájékoztató automatikusan kiegészül az AI asszisztens fejezetével (cél, adatok, jogalap, címzettek: Cloudflare, Google; harmadik országba továbbítás; megőrzés; jogok).</li><li>Az <b>ingyenes</b> Google Gemini-szint használatakor a Google a beküldött tartalmat a mesterséges intelligencia modelljeinek fejlesztésére felhasználhatja – ezt a chat hozzájárulási szövege és az adatkezelési tájékoztató AI-fejezete kifejezetten tartalmazza.</li><li>Az AI-chat megnyitásai a statisztikában <code>ai_chat_open</code> eseményként jelennek meg (csak elfogadott statisztikai süti esetén; a Google Sheet Apps Script-be is vedd fel az eseményt: lásd Code.gs).</li></ul></div>`;
 };
 /* --- Menü és főoldal: fejléc fülei (minden oldalra érvényes) + főoldali panelek sorrendje --- */
-const PANEL_NAMES = { szolgaltatasok: 'Szolgáltatások', nyitvatartas: 'Nyitvatartás', 'terkep-szekcio': 'Térkép', kapcsolat: 'Kapcsolat', 'gy-ad-szekcio': 'Hirdetési panel (sötétebb kártya; alapból rejtve)' };
+const PANEL_NAMES = { szolgaltatasok: 'Szolgáltatások', nyitvatartas: 'Nyitvatartás', 'terkep-szekcio': 'Térkép', kapcsolat: 'Kapcsolat', 'gy-ad-szekcio': 'Hirdetési panel (sötétebb kártya; alapból rejtve)', hirlevel: 'Hírlevél-feliratkozás (csak bekapcsolt állapotban látszik)' };
 const NAV_HINT = { akciok: '#akciok-szekcio', szolgaltatasok: '#szolgaltatasok', hirek: '(a hírek ablakot nyitja)', jatekok: '#jatekok', webgyogyszeresz: 'web-gyogyszeresz.html', nyitvatartas: '#nyitvatartas', terkep: '#terkep-szekcio', kapcsolat: '#kapcsolat' };
 const saveMenu = () => saveDoc('menu', S.menu);
 function readMenu() {
@@ -891,7 +1013,7 @@ V.beallitasok = () => {
 };
 
 /* ---------- előzmények (verziótörténet) ---------- */
-const HTABS = { kapcsolat: 'contact', impresszum: 'impresszum', adatkezeles: 'adatkezeles', receptek: 'receptek', blog: 'blog', hirek: 'hirek', hirdetesek: 'hirdetesek', szovegek: 'szovegek', velemenyek: 'velemenyek', szinezok: 'szinezok', rendkivuli: 'rendkivuli', kartyak: 'kartyak', dokumentumtar: 'dokumentumtar', menu: 'menu', ai: 'ai' };
+const HTABS = { kapcsolat: 'contact', impresszum: 'impresszum', adatkezeles: 'adatkezeles', receptek: 'receptek', blog: 'blog', hirek: 'hirek', hirdetesek: 'hirdetesek', szovegek: 'szovegek', velemenyek: 'velemenyek', szinezok: 'szinezok', rendkivuli: 'rendkivuli', kartyak: 'kartyak', dokumentumtar: 'dokumentumtar', menu: 'menu', ai: 'ai', hirlevel: 'hirlevel' };
 const histBox = s => `<div class="card"><h3 style="margin-top:0">Előzmények</h3><p class="muted">Minden mentett állapot megmarad. Bármelyik megnézhető, és vázlatként visszaállítható (a weboldalon csak közzététel után látszik).</p><div class="row" style="margin-top:0"><button data-act="hist" data-s="${s}">Előzmények betöltése</button></div><div id="hist"></div><div id="hview"></div></div>`;
 function briefOf(s, o) {
   if (s === 'contact') return (o.contact && o.contact.phone || '') + ' · ' + (o.contact && o.contact.email || '');
@@ -918,6 +1040,7 @@ async function applySection(k, o) {
   else if (k === 'blog') { S.blog = o.list || []; for (const b of S.blog) { b.id = b.id || uid(); if (b.pending && !(await idb.get('blog:' + b.id))) { b.pending = false; b.image = ''; } } }
   else if (k === 'hirek') { S.hirek = o.list || []; for (const h of S.hirek) { h.id = h.id || uid(); const keep = []; for (const im of h.images || []) { if (im.pend && !(await idb.get('img:' + im.ref))) continue; keep.push(im); } h.images = keep; } }
   else if (k === 'szinezok') { S.szinezok = []; for (const c of o.list || []) { if (c.pend && !(await idb.get('col:' + c.id + ':f'))) continue; S.szinezok.push(c); } }
+  else if (k === 'hirlevel') S.hirlevel = normHirlevel(o);
   else if (k === 'ai') S.ai = normAi(o);
   else if (k === 'menu') S.menu = normMenu(o);
   else if (k === 'kartyak') { S.kartyak = normKartyak(o); for (const g of ['jatekok', 'web']) for (const c of S.kartyak[g]) { if (c.iconPend && !(await idb.get('kicon:' + c.id))) { delete c.icon; delete c.iconPend; } if (c.filePend && !(await idb.get('kfile:' + c.id))) { delete c.file; delete c.fname; delete c.filePend; c.href = ''; } } }
@@ -1074,6 +1197,22 @@ document.addEventListener('click', async e => {
   if (t.dataset.tab) return go(t.dataset.tab);
   const a = t.dataset.act, id = t.dataset.id, k = t.dataset.k, i = +t.dataset.i;
   try {
+    if (a === 'nl-save') { readNl(); const f = S.hirlevel.from; if (f && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f)) return toast('A feladó e-mail-cím formátuma hibás.', true); await saveDoc('hirlevel', S.hirlevel); toast('Mentve (vázlat).'); return go('hirlevel'); }
+    if (a === 'nl-load') { try { await nlLoadSubs(); $('#nl-subs').innerHTML = nlSubsHtml(); } catch (e) { toast('A feliratkozók nem olvashatók: frissítsd a Firestore-szabályt (Beállítások → Szabályok másolása). ' + (e.code || ''), true); } return; }
+    if (a === 'nl-del') { const s = NLSUBS.find(x => x.id === id); if (s && await confirmBox('Törlöd ezt a feliratkozót: ' + s.email + '?', 'Igen, törlés')) { try { await deleteDoc(doc(db, 'subscribers', id)); NLSUBS = NLSUBS.filter(x => x.id !== id); $('#nl-subs').innerHTML = nlSubsHtml(); toast('Törölve.'); } catch (e) { fail(e); } } return; }
+    if (a === 'nl-copyemails') { if (!NLSUBS.length) { try { await nlLoadSubs(); } catch (e) { return toast('A feliratkozók nem olvashatók (Firestore-szabály?).', true); } } await navigator.clipboard.writeText(NLSUBS.map(s => s.email).join(', ')); return toast(NLSUBS.length + ' cím a vágólapra másolva.'); }
+    if (a === 'nl-csv') { if (!NLSUBS.length) { try { await nlLoadSubs(); } catch (e) { return toast('A feliratkozók nem olvashatók (Firestore-szabály?).', true); } } const csv = 'email;feliratkozas\n' + NLSUBS.map(s => s.email + ';' + (s.ts ? s.ts.toISOString() : '')).join('\n'); const u = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })), l = document.createElement('a'); l.href = u; l.download = 'hirlevel-feliratkozok.csv'; l.click(); setTimeout(() => URL.revokeObjectURL(u), 2000); return; }
+    if (a === 'nl-copyrich') { readNl(); const ok = await copyRich(nlHtml(S.hirlevel.camp, nlCtx()), nlText(S.hirlevel.camp, nlCtx())); return toast(ok ? 'A formázott hírlevél a vágólapon van: illeszd be a levélbe (Ctrl+V / ⌘V).' : 'A másolás nem sikerült: használd a HTML-kód másolását vagy letöltését.', !ok); }
+    if (a === 'nl-html') { readNl(); await navigator.clipboard.writeText(nlHtml(S.hirlevel.camp, nlCtx())); return toast('A HTML-kód a vágólapra másolva.'); }
+    if (a === 'nl-txt') { readNl(); await navigator.clipboard.writeText(nlText(S.hirlevel.camp, nlCtx())); return toast('A szöveges változat a vágólapra másolva.'); }
+    if (a === 'nl-dlhtml') { readNl(); const u = URL.createObjectURL(new Blob([nlHtml(S.hirlevel.camp, nlCtx())], { type: 'text/html' })), l = document.createElement('a'); l.href = u; l.download = 'hirlevel.html'; l.click(); setTimeout(() => URL.revokeObjectURL(u), 2000); return; }
+    if (a === 'nl-gmail') { readNl(); const x = nlCtx(), camp = S.hirlevel.camp; if (!camp.subject && !camp.head) return toast('Adj meg tárgyat vagy főcímet.', true);
+      const ok = await copyRich(nlHtml(camp, x), nlText(camp, x));
+      if (!NLSUBS.length) { try { await nlLoadSubs(); } catch (e) {} }
+      const bcc = NLSUBS.map(s => s.email).join(','), base = 'https://mail.google.com/mail/?view=cm&fs=1&su=' + encodeURIComponent(camp.subject || camp.head);
+      let url = base + (bcc ? '&bcc=' + encodeURIComponent(bcc) : ''), note = '';
+      if (url.length > 7500) { url = base; if (bcc) { try { await navigator.clipboard.writeText(bcc); } catch (e) {} note = ' A címzettek listája túl hosszú a hivatkozáshoz: a címeket külön kell beilleszteni a „Titkos másolat” mezőbe.'; } else note = ' Nincs betöltött feliratkozó.'; }
+      window.open(url, '_blank', 'noopener'); return toast((ok ? 'A formázott levél a vágólapon van: illeszd be a Gmail-levél törzsébe (Ctrl+V / ⌘V).' : 'A másolás nem sikerült: a „Formázott levél másolása” vagy a HTML letöltés gombot használd.') + note, !ok); }
     if (a === 'ai-save') { readAi(); if (S.ai.url && !okWorkerUrl(S.ai.url)) return toast('A Worker címe https://-sel kezdődő, érvényes cím legyen.', true); await saveDoc('ai', S.ai); toast(S.ai.enabled && !S.ai.url ? 'Mentve (vázlat). Figyelem: Worker-cím nélkül az asszisztens offline módban működik.' : 'Mentve (vázlat).'); return go('ai'); }
     if (a === 'ai-test') { readAi(); const out = $('#ai-test-out'), u = S.ai.url; if (!okWorkerUrl(u)) { out.textContent = 'Előbb adj meg érvényes https:// Worker-címet.'; return; } out.textContent = 'Tesztelés…';
       try { const r = await fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'omit', referrerPolicy: 'no-referrer', body: JSON.stringify({ system: 'Egy mondatban, magyarul válaszolj. Válaszod JSON: {"reply":"...","followUps":[]}', history: [], message: 'Szia, működsz?' }) }); const j = await r.json(); out.textContent = r.ok && j.reply ? 'Működik ✔ Válasz: ' + j.reply : 'A Worker válaszolt, de hibával: ' + (j.error || r.status) + (r.status === 429 ? ' (üzenetszám-korlát)' : ''); }
